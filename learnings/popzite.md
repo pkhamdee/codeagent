@@ -1,5 +1,51 @@
 # Learnings from popzite
 
+## Update after v0.1.1 (second retro, 2026-11-30)
+
+Runs: 78 recorded in `state.json` history, plus this retro. Gate failures: 26 (no new ones since v0.1.0). Verify passes in history: 9, all NOT VERIFIED, plus two verify runs that left commits and logs but no history line (see 10). Tickets: 42 filed, 39 done, 3 deferred by the human (40, 41, 42). v0.1.1 shipped on a NOT VERIFIED verdict by the human's release decision in `idea.md`.
+
+The v0.1.1 cycle (tickets 31 to 42) adds evidence to proposals 1, 2, and 5 below and raises four new ones (9 to 12). Proposal 3 (429s) did not recur in this cycle. That says nothing about the fix, which is still needed.
+
+### New evidence for earlier proposals
+- **1 (the same story fails again).** It held through the whole v0.1.1 cycle. Keys: 18, 20, 29, 31, then 35. Layout on short or narrow windows: 33, 34, 39, then 42. The README's Redis safety: 36, 37, then 40. Docs that turned false after a later commit: 36, 38, then 41. Row 399 shows a verify run reaching the class fix by itself ("allow list ... because two verify rounds in a row found keys a deny list missed"), two cycles late.
+- **2 (deny list over an open set).** Ticket 31 widened the deny list once more (row 380). The next verify still found keys (row 399), and ticket 35 replaced it with an allow list (row 408). After that, verify found no more key failures. This confirms the fix.
+- **5 (`check.sh` skips the store contract quietly).** Tickets 34, 35, 37, 38, and 39 all closed with "store contract skipped: docker not available" (rows 407, 412, 435, 440, 447). Tickets 31, 32, 33, and 36 found `DOCKER_CONTEXT=rancher-desktop` again by hand (rows 384, 389, 394, 418). So 5 of 9 tickets in the cycle closed with the Lua Cap script untested.
+
+### 9. Run logs get overwritten after an unblock, so the retro loses its evidence
+- Evidence: `run_claude` writes `.factory/logs/{runs:03d}-{stage}.json` (`bin/factory:385`), and `unblock` resets `runs` to 0 (`bin/factory:572`). The product had four unblocks, so `logs/` holds 39 files for 78 runs. `012-verify.json` is from 2026-11-30 and `012-build.json` from 2026-11-29. The quota-failure logs of the first cycle are gone. This retro could not read the log of any run before the last unblock.
+- Fix: structure. In `run_claude`, name the log by the history length or by a timestamp, never by `runs`. For example `f"{len(st['history']) + 1:03d}-{label}.json"`, or `f"{time.strftime('%Y%m%dT%H%M%S')}-{stage}.json"`. Keep `runs` only for the budget.
+- Why this level: a one-line code change, and no agent can work around a missing log.
+
+### 10. A verify run left no history line, and the orchestrator then ran verify again on unchanged code
+- Evidence: verify commit `0e5a777` (2026-11-30 07:05Z, rows 419 to 427) filed tickets 37 to 39, and `state.json` has no history line for it. The next run was verify again, not build 37. `008-verify.json` says "No build ran in between: the orchestrator started verify again instead of build 37" (rows 428 to 431). One whole verify run spent on byte-identical code. The verify pass that filed 40 to 42 (commit `0d489b2`, `012-verify.json`) also has no history line.
+- Fix: structure, in `_advance`. Before it starts a verify run, check whether `verify-report.md` was committed after the last commit of the last passed build and whether any ticket is `ready`. If both hold, run the verify gate on the existing report first (a resume, not a new run). If it passes, apply the usual `rebuild` path and go to build. Also save `state.json` (or write a `run started` history line) before `run_claude`, so a killed orchestrator leaves a trace.
+- Why this level: the agent did the right thing by reporting it (row 428). Only the orchestrator can avoid starting the run.
+
+### 11. Decision rows with invented timestamps
+- Evidence: builds 37 to 39 ran between 07:18Z and 07:47Z (history runs 9 to 11). Their rows 436 to 447 are stamped `08:00:00Z` and `09:00:00Z`, which is in the future of the runs that wrote them. Rows 448 to 454 then go back to `08:00:00Z`. The log is append-only and timestamped so a human can line it up with commits and history. These rows cannot be lined up. `decision-log` already ships `scripts/log.sh`, which stamps the time, and these runs skipped it.
+- Fix: structure. In every gate, after the stage-specific check, read the rows added to `decisions.tsv` since `head_before`. Fail with "decision row N has timestamp T outside this run (S to E). Log with .claude/skills/decision-log/scripts/log.sh" when a timestamp falls outside `[ctx['started'] - 60, now + 60]`.
+- Why this level: the script already exists, and prose says to use it. Only a gate makes skipping it fail.
+
+### 12. A reviewer Minor deferred by the build broke a brief anti-goal and came back as a verify ticket
+- Evidence: row 393. Ticket 33's reviewer flagged that the Picture moves at high counts with a wide font, and the build deferred it as a Minor. The next verify filed ticket 34 for it (row 398: "the brief's no-layout-shift goal and anti-goal outrank ticket 33's accepted-Minor ruling"). This cost a build and part of a verify cycle.
+- Fix: skill edit to `review-change`, in the severity rules: "A finding that would break a brief goal or anti-goal is Important at least, however rare the input. Name the goal in the finding." Add to `build-ticket`, where it handles review findings: "Before you defer a Minor, check it against the brief's goals and anti-goals. If it touches one, fix it."
+- Why this level: no gate can tell which finding touches which goal. The reviewer already has the brief and is the cheapest place to catch it.
+
+### Rejected in the v0.1.1 cycle
+- The `node_modules` symlink into a worktree that `npm ci` emptied (row 445): it happened once, cost nothing tracked, and the run wrote the lesson down itself.
+- A verify run that reused last round's adversary findings and did not start new ones (row 429): the right call on unchanged code. Proposal 10 removes the run itself.
+- Docs checks that pin exact phrasings (rows 434, 439): a tradeoff each ticket ruled on, not a mistake.
+- Fixed e2e ports 8090 and 8091 (row 449): a product detail. Proposal 4 already says to listen on port 0.
+
+### What worked in the v0.1.1 cycle
+- The verify run ruled an allow list on its own (row 399), and it closed the keys family for good. The ruling format "If wrong: ..." made the cost easy to judge.
+- Reviewers caught real Importants: a copied image reference that would break on the first pin (row 418), and a doc line that contradicted another (row 438).
+- One build run corrected its own false evidence claim in a later row (row 386) and did not edit the earlier row. That is what the append-only rule is for.
+
+---
+
+## First retro (after v0.1.0)
+
 Runs: 65 recorded in `state.json` history, plus this retro. Gate failures: 26. 18 of those were usage-limit 429s, 4 were other `claude` exits (2 API timeouts in spec, 1 laptop sleep, 1 unknown), 3 were `check.sh` or a missing artifact, and 1 was a verify run that ended early. Verify passes: 6 that wrote a report, all NOT VERIFIED. Two of them hit `max_verify_cycles`. Tickets: 32 filed, 30 done, 2 deferred by the human (31, 32). The tickets given up during the run (11, 12, 17, 18) were all given up because of the quota, and all were built after an unblock. The product shipped as v0.1.0 on a NOT VERIFIED verdict, by the human's release decision in `idea.md`.
 
 The pattern behind the big numbers: 14 of the 18 tickets verify filed (15 to 32) belong to four families, and each family came back verify after verify. Each round fixed the instance an adversary found, and the next round's adversary found the next instance.
