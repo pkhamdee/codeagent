@@ -1,0 +1,622 @@
+#!/usr/bin/env python3
+"""factory: drive ideas through frame -> spec -> tickets -> build -> verify -> ship -> retro.
+
+The orchestrator owns the state machine and the gates. Agents do the work inside
+one stage per headless run; the gate after each run is checked here, by code, so a
+run can never declare itself done. Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as cf
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+INBOX = ROOT / "ideas" / "inbox"
+ACCEPTED = ROOT / "ideas" / "accepted"
+PRODUCTS = ROOT / "products"
+STAGES = ["frame", "spec", "tickets", "build", "verify", "ship", "retro"]
+SKILL = {
+    "frame": "frame-idea",
+    "spec": "write-spec",
+    "tickets": "slice-tickets",
+    "build": "build-ticket",
+    "verify": "verify-product",
+    "ship": "ship-release",
+    "retro": "retro",
+}
+DEFAULTS = {
+    "model": "",
+    "permission_mode": "acceptEdits",
+    "allowed_tools": "Bash,Read,Edit,Write,Glob,Grep,Agent,Task,Skill,TodoWrite,WebSearch,WebFetch,NotebookEdit",
+    "max_attempts": 3,
+    "max_verify_cycles": 3,
+    "max_runs": 60,
+    "stage_timeout_min": 90,
+    "check_timeout_min": 20,
+    "max_budget_usd": 0,
+    "jobs": 2,
+}
+PRINT_LOCK = threading.Lock()
+
+
+def config() -> dict:
+    cfg = dict(DEFAULTS)
+    f = ROOT / "factory.toml"
+    if f.exists():
+        cfg.update(tomllib.loads(f.read_text()))
+    return cfg
+
+
+def say(slug: str, msg: str) -> None:
+    with PRINT_LOCK:
+        print(f"{dt.datetime.now():%H:%M:%S} [{slug}] {msg}", flush=True)
+
+
+def now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sh(args: list[str], cwd: Path, timeout: int | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+
+
+def git(product: Path, *args: str) -> subprocess.CompletedProcess:
+    return sh(["git", *args], product)
+
+
+# ---------------------------------------------------------------- ideas
+
+def slugify(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return "-".join(s.split("-")[:6])[:48].strip("-") or "idea"
+
+
+def parse_idea(text: str) -> tuple[dict, str]:
+    meta, body = {}, text
+    m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+    if m:
+        body = m.group(2)
+        for line in m.group(1).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                meta[k.strip().lower()] = v.strip().strip("\"'")
+    return meta, body.strip()
+
+
+def cmd_add(a: argparse.Namespace) -> int:
+    src = Path(a.idea)
+    text = src.read_text() if src.is_file() else a.idea
+    meta, body = parse_idea(text)
+    first = next((l.strip("# ").strip() for l in body.splitlines() if l.strip()), "idea")
+    title = a.title or meta.get("title") or first[:70]
+    release = a.release or meta.get("release") or "local"
+    slug = slugify(title)
+    INBOX.mkdir(parents=True, exist_ok=True)
+    n, base = 2, slug
+    while any((d / f"{slug}.md").exists() for d in (INBOX, ACCEPTED)) or (PRODUCTS / slug).exists():
+        slug, n = f"{base}-{n}", n + 1
+    (INBOX / f"{slug}.md").write_text(f"---\ntitle: {title}\nrelease: {release}\n---\n\n{body}\n")
+    print(f"queued ideas/inbox/{slug}.md  (release: {release})\nstart it with: bin/factory run")
+    return 0
+
+
+def accept_inbox() -> None:
+    """Turn each inbox idea into a product repo. Safe to call repeatedly."""
+    if not INBOX.exists():
+        return
+    for f in sorted(INBOX.glob("*.md")):
+        if f.name.upper() == "TEMPLATE.MD":
+            continue
+        slug = slugify(f.stem)
+        product = PRODUCTS / slug
+        fd = product / ".factory"
+        (fd / "logs").mkdir(parents=True, exist_ok=True)
+        if not (fd / "idea.md").exists():
+            shutil.copy(f, fd / "idea.md")
+        if not (product / ".git").exists():
+            git(product, "init", "-q")
+            gi = product / ".gitignore"
+            if not gi.exists():
+                gi.write_text(".factory/state.json\n.factory/logs/\n.factory/lock\n")
+            git(product, "add", "-A")
+            r = git(product, "commit", "-q", "-m", "factory: accept idea")
+            if r.returncode != 0:
+                git(product, "-c", "user.name=factory", "-c", "user.email=factory@localhost",
+                    "commit", "-q", "-m", "factory: accept idea")
+        if not (fd / "state.json").exists():
+            save_state(product, {"slug": slug, "stage": "frame", "status": "active", "attempts": {},
+                                 "runs": 0, "verify_cycles": 0, "blocked_tickets": [],
+                                 "feedback": {}, "history": []})
+        ACCEPTED.mkdir(parents=True, exist_ok=True)
+        f.rename(ACCEPTED / f.name)
+        say(slug, "accepted idea, product repo ready")
+
+
+# ---------------------------------------------------------------- state
+
+def load_state(product: Path) -> dict:
+    return json.loads((product / ".factory" / "state.json").read_text())
+
+
+def save_state(product: Path, st: dict) -> None:
+    p = product / ".factory" / "state.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, indent=2))
+    tmp.replace(p)
+
+
+def products(slugs: list[str] | None = None) -> list[Path]:
+    if not PRODUCTS.exists():
+        return []
+    out = [p for p in sorted(PRODUCTS.iterdir()) if (p / ".factory" / "state.json").exists()]
+    if slugs:
+        missing = set(slugs) - {p.name for p in out}
+        if missing:
+            sys.exit(f"unknown product(s): {', '.join(sorted(missing))}")
+        out = [p for p in out if p.name in slugs]
+    return out
+
+
+def release_target(product: Path) -> str:
+    meta, _ = parse_idea((product / ".factory" / "idea.md").read_text())
+    return meta.get("release", "local").lower()
+
+
+# ---------------------------------------------------------------- tickets
+
+def tickets(product: Path) -> list[dict]:
+    out = []
+    for f in sorted((product / ".factory" / "tickets").glob("[0-9]*.md")):
+        text = f.read_text()
+        num = re.match(r"(\d+)", f.name).group(1)
+        status = re.search(r"^\*\*Status:\*\*\s*([a-z-]+)", text, re.M)
+        blocked = re.search(r"^\*\*Blocked by:\*\*\s*(.*)$", text, re.M)
+        deps = re.findall(r"\d+", blocked.group(1)) if blocked else []
+        out.append({"num": num, "path": f, "status": status.group(1) if status else None,
+                    "deps": [d.zfill(len(num)) for d in deps],
+                    "has_blocked_line": bool(blocked),
+                    "criteria": len(re.findall(r"^- \[[ xX]\]", text, re.M))})
+    return out
+
+
+def frontier(product: Path, st: dict) -> list[dict]:
+    ts = tickets(product)
+    done = {t["num"] for t in ts if t["status"] == "done"}
+    return [t for t in ts if t["status"] != "done" and t["num"] not in st["blocked_tickets"]
+            and all(d in done for d in t["deps"])]
+
+
+# ---------------------------------------------------------------- gates
+
+def headings(path: Path) -> str:
+    return "\n".join(l.lower() for l in path.read_text().splitlines() if l.startswith("#"))
+
+
+def need_headings(path: Path, wanted: list[str]) -> str | None:
+    if not path.exists():
+        return f"{path.name} does not exist"
+    have = headings(path)
+    missing = [w for w in wanted if w.lower() not in have]
+    return f"{path.name} is missing section(s): {', '.join(missing)}" if missing else None
+
+
+def run_check(product: Path, cfg: dict) -> str | None:
+    check = product / ".factory" / "check.sh"
+    if not check.exists():
+        return ".factory/check.sh does not exist (ticket 01 must create the one command that proves the build is green)"
+    try:
+        r = sh(["bash", str(check)], product, timeout=cfg["check_timeout_min"] * 60)
+    except subprocess.TimeoutExpired:
+        return f".factory/check.sh did not finish in {cfg['check_timeout_min']} minutes"
+    if r.returncode != 0:
+        tail = "\n".join((r.stdout + "\n" + r.stderr).strip().splitlines()[-40:])
+        return f".factory/check.sh exited {r.returncode}. Last lines:\n{tail}"
+    return None
+
+
+def dirty(product: Path) -> str | None:
+    out = git(product, "status", "--porcelain").stdout.strip()
+    return f"uncommitted changes in the product repo:\n{out[:800]}" if out else None
+
+
+def gate_frame(product: Path, st, cfg, ctx) -> str | None:
+    f = product / ".factory" / "brief.md"
+    err = need_headings(f, ["Why", "Goals", "Non-goals", "Done means", "Assumptions", "Release target"])
+    if err:
+        return err
+    sec = re.search(r"^#+\s*Done means.*?\n(.*?)(?=^#+\s|\Z)", f.read_text(), re.S | re.M | re.I)
+    if not sec or not re.search(r"^- \[ \]", sec.group(1), re.M):
+        return "brief.md 'Done means' needs at least one '- [ ]' predicate a command or a user action can pass or fail"
+    return dirty(product)
+
+
+def gate_spec(product: Path, st, cfg, ctx) -> str | None:
+    fd = product / ".factory"
+    err = need_headings(fd / "spec.md", ["Problem", "Solution", "User stories", "Implementation decisions",
+                                         "Testing decisions", "Out of scope"])
+    if err:
+        return err
+    if not (fd / "spec-review.md").exists():
+        return "spec-review.md does not exist (the cold-reader check of the spec was not recorded)"
+    if not (product / "GLOSSARY.md").exists():
+        return "GLOSSARY.md does not exist at the product root"
+    return dirty(product)
+
+
+def gate_tickets(product: Path, st, cfg, ctx) -> str | None:
+    ts = tickets(product)
+    if not ts:
+        return "no ticket files under .factory/tickets/ (expected NN-slug.md)"
+    nums = {t["num"] for t in ts}
+    for t in ts:
+        if t["status"] not in ("ready", "done"):
+            return f"ticket {t['num']}: '**Status:**' must be ready (found {t['status']})"
+        if not t["has_blocked_line"]:
+            return f"ticket {t['num']}: missing '**Blocked by:**' line"
+        if t["criteria"] == 0:
+            return f"ticket {t['num']}: no '- [ ]' acceptance criteria"
+        bad = [d for d in t["deps"] if d not in nums or d >= t["num"]]
+        if bad:
+            return f"ticket {t['num']}: blocked by {bad}, which is missing or not an earlier ticket"
+    if ts[0]["deps"]:
+        return "the first ticket must have no blockers (it is the walking skeleton)"
+    return dirty(product)
+
+
+def gate_build(product: Path, st, cfg, ctx) -> str | None:
+    t = next((x for x in tickets(product) if x["num"] == ctx["ticket"]), None)
+    if t is None:
+        return f"ticket {ctx['ticket']} file disappeared"
+    if t["status"] != "done":
+        return f"ticket {t['num']} status is '{t['status']}', not done"
+    if git(product, "rev-parse", "HEAD").stdout.strip() == ctx["head_before"]:
+        return "no new commit was made for this ticket"
+    return dirty(product) or run_check(product, cfg)
+
+
+def gate_verify(product: Path, st, cfg, ctx) -> str | None:
+    f = product / ".factory" / "verify-report.md"
+    if not f.exists() or f.stat().st_mtime < ctx["started"]:
+        return "verify-report.md was not written by this run"
+    m = re.search(r"^Verdict:\s*(VERIFIED|NOT VERIFIED|INCONCLUSIVE)\s*$", f.read_text(), re.M)
+    if not m:
+        return "verify-report.md needs a line 'Verdict: VERIFIED', 'Verdict: NOT VERIFIED' or 'Verdict: INCONCLUSIVE'"
+    err = dirty(product)
+    if err:
+        return err
+    open_tickets = [t for t in tickets(product) if t["status"] != "done"]
+    if m.group(1) == "VERIFIED":
+        if open_tickets:
+            return "verdict is VERIFIED but there are open tickets; a verified product has none"
+        return run_check(product, cfg)
+    if not open_tickets:
+        return (f"verdict is {m.group(1)} but no ticket was filed. File one ready ticket per failure "
+                "(or per thing you could not verify, saying what would make it verifiable)")
+    ctx["rebuild"] = True
+    return None
+
+
+def gate_ship(product: Path, st, cfg, ctx) -> str | None:
+    fd = product / ".factory"
+    if not (fd / "RELEASE.md").exists():
+        return ".factory/RELEASE.md does not exist"
+    if not (product / "README.md").exists():
+        return "README.md does not exist at the product root"
+    tags = git(product, "tag", "--points-at", "HEAD").stdout.split()
+    if not any(re.match(r"v\d", t) for t in tags):
+        return "HEAD carries no version tag (expected something like v0.1.0 on the release commit)"
+    return dirty(product) or run_check(product, cfg)
+
+
+def gate_retro(product: Path, st, cfg, ctx) -> str | None:
+    return None  # the retro never stops the line
+
+
+GATES = {"frame": gate_frame, "spec": gate_spec, "tickets": gate_tickets, "build": gate_build,
+         "verify": gate_verify, "ship": gate_ship, "retro": gate_retro}
+
+GATE_TEXT = {
+    "frame": ".factory/brief.md exists with sections Why, Goals, Non-goals, Done means (with '- [ ]' predicates), Assumptions, Release target; everything committed.",
+    "spec": ".factory/spec.md has sections Problem, Solution, User stories, Implementation decisions, Testing decisions, Out of scope; .factory/spec-review.md and GLOSSARY.md exist; everything committed.",
+    "tickets": ".factory/tickets/NN-slug.md files each carry '**Status:** ready', a '**Blocked by:**' line naming only earlier tickets, and '- [ ]' acceptance criteria; the first ticket has no blockers; everything committed.",
+    "build": "this ticket's '**Status:**' is done, at least one new commit exists, the tree is clean, and `bash .factory/check.sh` exits 0 when the orchestrator runs it.",
+    "verify": ".factory/verify-report.md is freshly written with a 'Verdict:' line. VERIFIED requires no open tickets and a green check.sh. Any other verdict requires a ready ticket per failure. Everything committed.",
+    "ship": ".factory/RELEASE.md and README.md exist, HEAD carries a version tag (vX.Y.Z), the tree is clean, and `bash .factory/check.sh` exits 0.",
+    "retro": "none (learnings are advisory).",
+}
+
+
+# ---------------------------------------------------------------- runs
+
+def build_prompt(product: Path, stage: str, st: dict, cfg: dict, key: str, ticket: dict | None) -> str:
+    attempt = st["attempts"].get(key, 0) + 1
+    lines = [
+        "You are one factory run: a single unattended stage of the idea-to-release pipeline.",
+        "Nobody is watching and nobody will answer a question. Decide, record the ruling, keep going.",
+        "",
+        f"Product repo: {product}",
+        f"Stage: {stage} (attempt {attempt} of {cfg['max_attempts']})",
+        f"Release target: {release_target(product)}",
+    ]
+    if ticket:
+        lines.append(f"Ticket: {ticket['path']}")
+    lines += [
+        "",
+        f"Invoke the `{SKILL[stage]}` skill with the Skill tool and follow it to the end.",
+        "",
+        "When you exit, the orchestrator checks this gate itself. Your say-so does not count:",
+        GATE_TEXT[stage],
+    ]
+    fb = st["feedback"].get(key)
+    if fb:
+        lines += ["", "The previous attempt at this stage failed the gate:", fb]
+    if attempt >= 2:
+        lines += ["", "This is a retry. Before another fix, invoke the `diagnose` skill: build a pass/fail "
+                      "signal for the failure, write down the premise the last attempt rested on, and test it."]
+    return "\n".join(lines)
+
+
+def run_claude(product: Path, stage: str, prompt: str, cfg: dict, n: int, dry: bool) -> tuple[bool, str]:
+    exe = os.environ.get("FACTORY_CLAUDE_BIN", "claude")
+    cmd = [exe, "-p", prompt, "--output-format", "json",
+           "--permission-mode", cfg["permission_mode"], "--allowedTools", cfg["allowed_tools"]]
+    if cfg["model"]:
+        cmd += ["--model", cfg["model"]]
+    if cfg["max_budget_usd"]:
+        cmd += ["--max-budget-usd", str(cfg["max_budget_usd"])]
+    if dry:
+        say(product.name, f"dry run, would start: {stage}\n{prompt}\n")
+        return False, "dry run"
+    env = dict(os.environ, FACTORY_RUN="1", FACTORY_PRODUCT=str(product), FACTORY_STAGE=stage,
+               FACTORY_ROOT=str(ROOT))
+    if stage == "ship" and release_target(product) != "local":
+        env["FACTORY_ALLOW_PUBLISH"] = "1"
+    log = product / ".factory" / "logs" / f"{n:03d}-{stage}.json"
+    try:
+        r = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True,
+                           timeout=cfg["stage_timeout_min"] * 60)
+    except subprocess.TimeoutExpired:
+        log.write_text(json.dumps({"error": "timeout"}))
+        return False, f"the run hit the {cfg['stage_timeout_min']} minute timeout"
+    except FileNotFoundError:
+        sys.exit(f"cannot find the claude CLI ({exe})")
+    log.write_text(r.stdout or r.stderr)
+    if r.returncode != 0:
+        return False, f"claude exited {r.returncode}: {(r.stderr or r.stdout)[-600:]}"
+    return True, ""
+
+
+def block(product: Path, st: dict, reason: str) -> None:
+    st["status"] = "blocked"
+    (product / ".factory" / "BLOCKED.md").write_text(
+        f"# Blocked at stage: {st['stage']}\n\n{now()}\n\n{reason}\n\n"
+        f"Fix the cause (or answer in `.factory/idea.md`), then run:\n\n    bin/factory unblock {product.name}\n")
+    save_state(product, st)
+    say(product.name, f"BLOCKED at {st['stage']}: {reason.splitlines()[0]}")
+
+
+def advance(product: Path, cfg: dict, until: str | None, dry: bool) -> str:
+    slug = product.name
+    lock = product / ".factory" / "lock"
+    if lock.exists():
+        pid = lock.read_text().strip()
+        if _alive(pid):
+            say(slug, f"another factory process (pid {pid}) holds this product, skipping")
+            return "locked"
+    lock.write_text(str(os.getpid()))
+    try:
+        return _advance(product, cfg, until, dry)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _alive(pid: str) -> bool:
+    if not pid.isdigit() or int(pid) == os.getpid():
+        return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except OSError:
+        return False
+
+
+def _advance(product: Path, cfg: dict, until: str | None, dry: bool) -> str:
+    slug = product.name
+    while True:
+        st = load_state(product)
+        if st["status"] != "active":
+            return st["status"]
+        stage = st["stage"]
+        if until and STAGES.index(stage) > STAGES.index(until):
+            say(slug, f"paused after {until} (next: {stage})")
+            return "paused"
+        if st["runs"] >= cfg["max_runs"]:
+            block(product, st, f"run budget spent ({cfg['max_runs']} runs). Raise max_runs in factory.toml if the work is on track.")
+            return "blocked"
+
+        ticket, key = None, stage
+        if stage == "build":
+            fr = frontier(product, st)
+            if not fr:
+                left = [t["num"] for t in tickets(product) if t["status"] != "done"]
+                if left:
+                    block(product, st, f"no buildable ticket left. Open: {left}; given up on: {st['blocked_tickets']}. "
+                                       "See .factory/decisions.tsv and the last logs.")
+                    return "blocked"
+                st["stage"] = "verify"
+                save_state(product, st)
+                say(slug, "all tickets done -> verify")
+                continue
+            ticket, key = fr[0], f"build:{fr[0]['num']}"
+
+        ctx = {"started": time.time(), "ticket": ticket["num"] if ticket else None,
+               "head_before": git(product, "rev-parse", "HEAD").stdout.strip()}
+        prompt = build_prompt(product, stage, st, cfg, key, ticket)
+        label = f"{stage} {ticket['num']}" if ticket else stage
+        say(slug, f"run {st['runs'] + 1}: {label} (attempt {st['attempts'].get(key, 0) + 1})")
+        ok, err = run_claude(product, stage, prompt, cfg, st["runs"] + 1, dry)
+        if dry:
+            return "dry"
+        st["runs"] += 1
+        reason = err if not ok else GATES[stage](product, st, cfg, ctx)
+        st["history"].append({"ts": now(), "run": st["runs"], "stage": label,
+                              "result": "pass" if not reason else "fail",
+                              "reason": (reason or "").splitlines()[0] if reason else ""})
+        if reason:
+            st["attempts"][key] = st["attempts"].get(key, 0) + 1
+            st["feedback"][key] = reason
+            say(slug, f"gate FAILED for {label}: {reason.splitlines()[0]}")
+            if st["attempts"][key] >= cfg["max_attempts"]:
+                if stage == "build":
+                    st["blocked_tickets"].append(ticket["num"])
+                    save_state(product, st)
+                    say(slug, f"giving up on ticket {ticket['num']} after {cfg['max_attempts']} attempts")
+                    continue
+                if stage == "retro":
+                    st["status"] = "released"
+                    save_state(product, st)
+                    return "released"
+                block(product, st, f"stage '{stage}' failed its gate {cfg['max_attempts']} times. Last reason:\n\n{reason}")
+                return "blocked"
+            save_state(product, st)
+            continue
+
+        say(slug, f"gate passed for {label}")
+        st["feedback"].pop(key, None)
+        if stage == "build":
+            save_state(product, st)
+            continue
+        if stage == "verify" and ctx.get("rebuild"):
+            st["verify_cycles"] += 1
+            st["attempts"].pop("verify", None)
+            if st["verify_cycles"] >= cfg["max_verify_cycles"]:
+                block(product, st, f"verification sent the product back to build {st['verify_cycles']} times. "
+                                   "Read .factory/verify-report.md: the done predicate or the design may be wrong.")
+                return "blocked"
+            st["stage"] = "build"
+            save_state(product, st)
+            say(slug, "verification filed tickets -> back to build")
+            continue
+        if stage == "retro":
+            st["status"] = "released"
+            save_state(product, st)
+            say(slug, "RELEASED. Read .factory/RELEASE.md")
+            return "released"
+        st["stage"] = STAGES[STAGES.index(stage) + 1]
+        save_state(product, st)
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_run(a: argparse.Namespace) -> int:
+    cfg = config()
+    jobs = a.jobs or cfg["jobs"]
+    running: dict[str, cf.Future] = {}
+    results: dict[str, str] = {}
+    with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
+        while True:
+            accept_inbox()
+            for p in products(a.slugs or None):
+                if p.name in running or p.name in results:
+                    continue
+                if load_state(p)["status"] == "active":
+                    running[p.name] = pool.submit(advance, p, cfg, a.until, a.dry_run)
+            for slug, fut in list(running.items()):
+                if fut.done():
+                    results[slug] = fut.result()
+                    del running[slug]
+            if not running and not a.watch:
+                break
+            time.sleep(2 if running else 20)
+    if not results:
+        print("nothing to do. Queue an idea with: bin/factory add \"your idea\"")
+    return cmd_status(a) if results else 0
+
+
+def cmd_status(a: argparse.Namespace) -> int:
+    rows = []
+    for f in sorted(INBOX.glob("*.md")) if INBOX.exists() else []:
+        if f.name.upper() != "TEMPLATE.MD":
+            rows.append((f.stem, "queued", "-", "-", "-", "waiting for bin/factory run"))
+    for p in products():
+        st = load_state(p)
+        ts = tickets(p)
+        done = sum(1 for t in ts if t["status"] == "done")
+        last = st["history"][-1] if st["history"] else {}
+        note = f"{last.get('stage', '')} {last.get('result', '')} {last.get('reason', '')}".strip()
+        rows.append((p.name, st["status"], st["stage"], f"{done}/{len(ts)}" if ts else "-", str(st["runs"]), note[:70]))
+    if not rows:
+        print("no ideas yet. Queue one with: bin/factory add \"your idea\"")
+        return 0
+    head = ("product", "status", "stage", "tickets", "runs", "last")
+    widths = [max(len(r[i]) for r in rows + [head]) for i in range(6)]
+    for r in [head] + rows:
+        print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
+    return 0
+
+
+def cmd_unblock(a: argparse.Namespace) -> int:
+    for p in products(a.slugs):
+        st = load_state(p)
+        st.update(status="active", attempts={}, blocked_tickets=[], runs=0, verify_cycles=0)
+        if a.stage:
+            st["stage"] = a.stage
+        save_state(p, st)
+        b = p / ".factory" / "BLOCKED.md"
+        if b.exists():
+            b.rename(p / ".factory" / "logs" / f"BLOCKED-{int(time.time())}.md")
+        print(f"{p.name}: active again at stage {st['stage']}")
+    return 0
+
+
+def cmd_log(a: argparse.Namespace) -> int:
+    for p in products([a.slug]):
+        f = p / ".factory" / "decisions.tsv"
+        if f.exists():
+            subprocess.run(["column", "-s", "\t", "-t", str(f)])
+        for h in load_state(p)["history"]:
+            print(f"{h['ts']}  run {h['run']:>3}  {h['stage']:<12} {h['result']:<5} {h['reason']}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="factory", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("add", help="queue an idea (text, or a path to a markdown file)")
+    p.add_argument("idea")
+    p.add_argument("--title")
+    p.add_argument("--release", choices=["local", "github"], help="how far ship may go (default local)")
+    p.set_defaults(fn=cmd_add)
+    p = sub.add_parser("run", help="work every active idea until released or blocked")
+    p.add_argument("slugs", nargs="*")
+    p.add_argument("--jobs", type=int, help="ideas worked in parallel")
+    p.add_argument("--until", choices=STAGES, help="stop after this stage passes its gate")
+    p.add_argument("--watch", action="store_true", help="keep running and pick up new inbox ideas")
+    p.add_argument("--dry-run", action="store_true", help="print the next run for each idea, start nothing")
+    p.set_defaults(fn=cmd_run)
+    p = sub.add_parser("status", help="one line per idea")
+    p.set_defaults(fn=cmd_status)
+    p = sub.add_parser("unblock", help="reset attempts and make blocked products active again")
+    p.add_argument("slugs", nargs="+")
+    p.add_argument("--stage", choices=STAGES, help="also move the product to this stage")
+    p.set_defaults(fn=cmd_unblock)
+    p = sub.add_parser("log", help="decision trail and run history for one product")
+    p.add_argument("slug")
+    p.set_defaults(fn=cmd_log)
+    a = ap.parse_args()
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Refresh vendor/ from the three upstream repos. vendor/ is a reference shelf:
+# nothing in .claude/skills changes. Use `git diff vendor/` afterward to see what
+# moved upstream, then decide what to pull into the blended skills.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+ex=(--exclude='*.jpg' --exclude='*.png' --exclude='*.gif' --exclude='*.mp4' --exclude='*.webp' --exclude='.git' --exclude='node_modules')
+
+fetch() { git clone --depth 1 -q "https://github.com/$1.git" "$tmp/$2"; }
+fetch cursor/plugins pstack
+fetch obra/superpowers superpowers
+fetch mattpocock/skills mattpocock
+
+rsync -a --delete "${ex[@]}" "$tmp/pstack/pstack/skills" "$tmp/pstack/pstack/agents" "$root/vendor/pstack/"
+rsync -a --delete "${ex[@]}" "$tmp/pstack/pstack/docs/guide" "$root/vendor/pstack/docs/"
+cp "$tmp/pstack/pstack/LICENSE" "$tmp/pstack/pstack/README.md" "$root/vendor/pstack/"
+for r in superpowers mattpocock; do
+  rsync -a --delete "${ex[@]}" "$tmp/$r/skills" "$root/vendor/$r/"
+  cp "$tmp/$r/LICENSE" "$tmp/$r/README.md" "$root/vendor/$r/"
+done
+
+{
+  echo "# Upstream versions"
+  echo
+  echo "Synced $(date -u +%Y-%m-%d)."
+  echo
+  echo "| Source | Repo | Commit |"
+  echo "| --- | --- | --- |"
+  echo "| pstack | cursor/plugins (pstack/) | $(git -C "$tmp/pstack" rev-parse HEAD) |"
+  echo "| superpowers | obra/superpowers | $(git -C "$tmp/superpowers" rev-parse HEAD) |"
+  echo "| mattpocock | mattpocock/skills | $(git -C "$tmp/mattpocock" rev-parse HEAD) |"
+} > "$root/vendor/VERSIONS.md"
+echo "vendor/ refreshed. Review with: git diff --stat vendor/"

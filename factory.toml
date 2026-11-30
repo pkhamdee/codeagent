@@ -1,0 +1,26 @@
+# Settings for bin/factory. Every key is optional.
+
+# Model for headless runs. Empty uses your Claude Code default.
+model = "claude-opus-5-5"
+
+# How runs get permission to act while nobody is watching.
+# "acceptEdits" plus the allowed_tools list below is the default: file edits and
+# the listed tools run without prompts, anything else is refused.
+# The PreToolUse hook in .claude/hooks/guard.py applies on top of this.
+permission_mode = "acceptEdits"
+allowed_tools = "Bash,Read,Edit,Write,Glob,Grep,Agent,Task,Skill,TodoWrite,WebSearch,WebFetch,NotebookEdit"
+
+# Brakes. A stage that fails its gate this many times stops the line for that product.
+max_attempts = 3
+# Verification may send a product back to build this many times.
+max_verify_cycles = 3
+# Total headless runs one product may use before it stops and waits for you.
+max_runs = 60
+# Wall-clock limit for one run, and for one execution of a product's check.sh.
+stage_timeout_min = 90
+check_timeout_min = 20
+# Dollar cap per run, passed to claude --max-budget-usd. 0 means no cap.
+max_budget_usd = 0
+
+# Ideas worked in parallel. Each idea has its own repo, so they never collide.
+jobs = 2
