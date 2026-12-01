@@ -1,5 +1,4 @@
-# Each product is its own git repo.
-products/
+# Each product is its own GitHub repo, cloned under work_dir (factory.toml).
 ideas/accepted/
 __pycache__/
 .DS_Store
