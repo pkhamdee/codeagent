@@ -484,6 +484,9 @@ def publish_release(product: Path, repo: str, version: str, cfg: dict) -> str | 
             title = (notes.read_text().splitlines() or [tag])[0].lstrip("# ").strip()
             gh(repo, "release", "create", tag, "--verify-tag", "--title", title,
                "--notes-file", str(notes), cwd=product)
+        assets = sorted(p for p in (product / ".factory" / "out" / "assets").glob("*") if p.is_file())
+        if assets:
+            gh(repo, "release", "upload", tag, "--clobber", *map(str, assets), cwd=product)
         return None
     except FactoryError as e:
         return str(e)
@@ -657,7 +660,7 @@ GATE_TEXT = {
     "tickets": f"an open issue labelled factory:spec exists; every open issue labelled factory:ticket also carries ready-for-agent, is a sub-issue of the spec issue, has '- [ ]' items under an 'Acceptance criteria' heading, and is blocked (native GitHub dependencies) only by earlier factory:ticket issues; the lowest-numbered open ticket has no blockers; anything you wrote is committed on the run's branch. {LAND}",
     "build": f"the ticket issue carries the factory:built label, the run's branch has commits not on main, the tree is clean, and `bash .factory/check.sh` exits 0 when the orchestrator runs it. {LAND} The merge closes the issue.",
     "verify": f".factory/verify-report.md is freshly written with a 'Verdict:' line. VERIFIED requires no open factory:ticket issues and a green check.sh. Any other verdict requires a ready-for-agent factory:ticket issue per failure. Everything committed on the run's branch. {LAND}",
-    "ship": f".factory/RELEASE.md's first line names the version (vX.Y.Z), README.md exists, CHANGELOG.md has an entry for that version, tag vX.Y.Z does not exist yet, the tree is clean, and `bash .factory/check.sh` exits 0. {LAND} After the merge the orchestrator cuts release/N.x, pushes the annotated tag, and publishes the GitHub Release from RELEASE.md.",
+    "ship": f".factory/RELEASE.md's first line names the version (vX.Y.Z), README.md exists, CHANGELOG.md has an entry for that version, tag vX.Y.Z does not exist yet, the tree is clean, and `bash .factory/check.sh` exits 0. {LAND} After the merge the orchestrator cuts release/N.x, pushes the annotated tag, publishes the GitHub Release from RELEASE.md, and uploads every file in .factory/out/assets/ to it.",
     "retro": "none (learnings are advisory).",
 }
 

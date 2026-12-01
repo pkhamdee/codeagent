@@ -35,6 +35,8 @@ Write `CHANGELOG.md` with one entry for this version: what a user can now do, in
 
 Produce what the brief's Release target names: an installable package, a binary, a container image, a static build. Build it from a clean clone. Run it once. Record the command and where the artifact is. Do not commit build output.
 
+A file artifact meant for the GitHub Release (a zip of a static build, a binary, a tarball) goes in `.factory/out/assets/` in the product clone, which git ignores. The orchestrator uploads every file there to the release after it publishes it. Name each file with the version, like `<slug>-vX.Y.Z.zip`, and list it in the release note.
+
 ## 5. Write the release note
 
 Write `.factory/RELEASE.md`:
