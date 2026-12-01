@@ -26,6 +26,12 @@ bot_token_file = "~/.config/codeagent/bot-token"
 max_attempts = 3
 # Verification may send the product back to build this many times.
 max_verify_cycles = 3
+# Total stage runs one product may use before the line stops and waits for you.
+max_runs = 60
+# A stage runner that takes longer than this is stopped and counted as a failed attempt.
+stage_timeout_min = 90
+# A product is worked by one conductor session at a time. A lock older than this is stale.
+lock_stale_min = 120
 
 # Production: Flux on the local Rancher Desktop cluster.
 # The fleet repo is what Flux syncs; promotion PRs change the pins in it.

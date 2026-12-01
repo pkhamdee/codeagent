@@ -23,14 +23,16 @@ Paths. `F=.claude/skills/factory/scripts`, `P=.claude/skills/platform/scripts`, 
 - **`/factory release <slug> [version]`** or **`/factory hotfix <slug> <X.Y.Z> "<fix>"`**: section 13 or 14. Both need the product's clone and a finished earlier run (`ledger stage released`, or no stage in progress).
 - **Idea text or an idea file**: if text, write `ideas/inbox/<slug>.md` in the format of `ideas/TEMPLATE.md` (title from the text; `repo:` only if the human named one). Then `bash $F/provision.sh <idea.md>`. It checks Docker, and prints the clone and the mode: `new` (repo created here) or `feature` (an existing repo, so its code is researched first). Move the idea file to `ideas/accepted/`. `ledger <clone> set stage frame`.
 
+**Take the lock** before touching a clone, in every mode: make up a session id once (`conductor-<6 random characters>`) and `bash $F/lock.sh <clone> acquire <id>`. `LOCKED by ...`: another session is working this product; tell the human and stop (they may say it is dead: `lock.sh <clone> steal <id>`). Acquire again with the same id at each checkpoint to keep it fresh, and `release` when the line finishes or stops.
+
 Tell the human the repo URL, and that you will open four checkpoint pull requests for them to review on GitHub.
 
 ## 1. How every stage runs
 
 For a stage with skill `<skill>`, branch `<branch>`, gate `<stage>`:
 
-1. `bash $F/branch.sh <clone> <branch>`.
-2. Start a `stage-runner` (Agent tool, `subagent_type: stage-runner`) with this prompt, filled in. Give paths and numbers, never pasted documents:
+1. `bash $F/attempt.sh <clone> <key>` (`<key>` is the stage, or `build:<n>` for a ticket). It counts the attempt and the product's run budget and prints `ATTEMPT <n> of <max>`. Exit 3, `EXHAUSTED`: do not start the runner; go to step 6. Then `bash $F/branch.sh <clone> <branch>`.
+2. Start `bash $F/timer.sh` with `run_in_background: true`, then a `stage-runner` (Agent tool, `subagent_type: stage-runner`) with this prompt, filled in. Give paths and numbers, never pasted documents:
 
    ```
    Product clone: <clone>
@@ -47,9 +49,10 @@ For a stage with skill `<skill>`, branch `<branch>`, gate `<stage>`:
    ```
 
    On attempt 2 or later add: "This is a retry. Invoke the `diagnose` skill before another fix."
-3. When it hands back, run the gate yourself: `bash $F/gate.sh <stage> <clone> <branch> [ticket#]`. Its output decides, not the hand-back. When a hand-back names a fact a later stage or ticket needs (a control the deploy stage owns, a reviewer's note for another ticket, a verified environment fact), record it: `ledger <clone> set carry.<stage or ticket#>.<key> "<the fact>"` (`carry.all.<key>` for every later run). `carry` puts it in every matching prompt from then on.
+3. If the timer's notification arrives before the runner's (`TIMEOUT`), stop the runner (TaskStop) and treat it as a failed gate: "the run exceeded the stage timeout". Otherwise stop the timer. When the runner hands back, run the gate yourself: `bash $F/gate.sh <stage> <clone> <branch> [ticket#]`. Its output decides, not the hand-back. When a hand-back names a fact a later stage or ticket needs (a control the deploy stage owns, a reviewer's note for another ticket, a verified environment fact), record it: `ledger <clone> set carry.<stage or ticket#>.<key> "<the fact>"` (`carry.all.<key>` for every later run). `carry` puts it in every matching prompt from then on.
 4. Gate passed: write the PR body to a temp file and land it. A normal stage: `bash $F/land.sh <clone> <branch> "<title>" <body-file>` merges once CI is green. A checkpoint stage: add `--checkpoint` (section 2). A red CI check fails the land: treat its output as a failed gate.
-5. Gate or land failed: count the attempt (`ledger <clone> set attempts.<key> <n>`) and start a new stage-runner with the failure. After `max_attempts` failures of one stage, stop the line: tell the human the stage, the last failure, and the branch. A build ticket is the exception (see 7).
+5. Gate or land failed: go back to step 1 with the failure as Previous gate failure. `attempt.sh` decides whether another attempt is allowed.
+6. `EXHAUSTED`: stop the line. Tell the human the stage, the last failure, and the branch, and release the lock. A build ticket is the exception (see 7). The human continues with `/factory <slug>` after `bash $F/attempt.sh <clone> unblock`. A `/revise` at a checkpoint is the human asking for more work, not a failure: `bash $F/attempt.sh <clone> clear <key>` before rerunning the stage.
 
 Never edit the product yourself to get a gate through, and never weaken a gate. You may commit only what a seat wrote (the security review). The ledger is never committed.
 
@@ -125,11 +128,11 @@ Repeat until no open `factory:ticket` issue is left:
    Empty while tickets remain open: every remaining ticket is blocked by one given up on. Stop the line and tell the human which.
 2. `gh issue edit <n> -R <repo> --add-label factory:building`, branch `issue/<n>-<slug of title, 40 chars>`, runner with `build-ticket`, the ticket, and `carry <clone> <n>`. Gate `build <n>`.
 3. Land with title = the issue title and body = `Closes #<n>` followed by `.factory/out/pr-body.md` if the runner wrote it. Remove `factory:building`; add `factory:built`. If the issue is still open after the merge, close it with a comment.
-4. A ticket that fails `max_attempts` times: label it `factory:gave-up`, comment the last failure and the branch on the issue, and move on.
+4. A ticket whose `attempt.sh` says `EXHAUSTED build:<n>`: label it `factory:gave-up`, comment the last failure and the branch on the issue, and move on.
 
 ## 8. Verify
 
-Runner with `verify-product` on `factory/verify-<cycle>` (it starts its own adversaries). Gate `verify` prints `VERDICT <v>`; land. `VERIFIED`: go to deploy, or straight to ship if the product is already deployed (a fix cycle after QA or a rejection). Otherwise the runner filed ticket issues: `ledger set verify_cycles <n+1>` and go back to 7. After `max_verify_cycles` send-backs, stop the line and tell the human: the predicate or the design may be wrong.
+Runner with `verify-product` on `factory/verify-<cycle>` (it starts its own adversaries). Gate `verify` prints `VERDICT <v>`; land. `VERIFIED`: go to deploy, or straight to ship if the product is already deployed (a fix cycle after QA or a rejection). Otherwise the runner filed ticket issues: count the send-back (`ledger set verify_cycles <n+1>`; at `max_verify_cycles`, stop the line and tell the human: the predicate or the design may be wrong) and go back to 7.
 
 ## 9. Deploy and dev
 
@@ -144,7 +147,7 @@ After any later merge to `main` (a fix after QA or a rejection), promote dev aga
 1. Runner with `ship-release` on `factory/ship`, with `carry <clone> ship`. Gate `ship` prints `VERSION <X.Y.Z>`; land.
 2. `bash $F/release.sh <clone> candidate <X.Y.Z>` prints `vX.Y.Z-rc.N`.
 3. `bash $P/promote.sh <clone> qa vX.Y.Z-rc.N`. `LIVE qa`: go to 11.
-4. `FAILED qa`: count it (`ledger set qa_failures.<X.Y.Z> <n>`). At `max_attempts` failed candidates for one version, stop the line and tell the human. Otherwise **triage first**: start a stage-runner with the `diagnose` skill, no branch, whose prompt gives the promote output and asks for one line in its hand-back: `CLASS product|deployment|environment` with the evidence. Then:
+4. `FAILED qa`: `bash $F/attempt.sh <clone> qa:<X.Y.Z>` counts the failed candidate; `EXHAUSTED` stops the line. Otherwise **triage first**: start a stage-runner with the `diagnose` skill, no branch, whose prompt gives the promote output and asks for one line in its hand-back: `CLASS product|deployment|environment` with the evidence. Then:
    - **product** (the app misbehaves in QA): you file the issue yourself, so nothing depends on a runner remembering: `gh issue create -R <repo> --title "QA: <what failed> in vX.Y.Z-rc.N" --label factory:ticket --label factory:qa --label ready-for-agent --parent <spec#> --body-file <file>`, where the body has `## What to build` (the failure, the exact smoke output, what the brief requires) and `## Acceptance criteria` (`- [ ] a test reproduces the failure and passes`, `- [ ] deploy/smoke.sh passes against QA`). Then the build loop (7) for it, verify (8), promote dev, and a new candidate (step 2). The issue closes when its fix merges.
    - **deployment** (manifests, image, smoke script): rerun the deploy runner on `factory/deploy-<k>` with the output, land, promote dev, new candidate.
    - **environment** (the cluster, the network, an outside service): no code change fixes it. Stop the line and tell the human the evidence; QA keeps the failed candidate.
@@ -200,7 +203,7 @@ A patch on a release series, built and shipped from `release/<major>.x` without 
 
 ## Rules for the conductor
 
-- One stage runner at a time per product. Seats are started by runners, except the security architect, which you start.
+- One conductor session per product (the lock), and one stage runner at a time. Seats are started by runners, except the security architect, which you start.
 - You never edit product code, never merge a checkpoint pull request, never push or merge except through `land.sh`, `forward-port.sh`, `release.sh`, `onboard.sh`, and `promote.sh`, and never run `kubectl apply`, `flux` writes, or `docker` yourself.
 - The human's words at a checkpoint outrank the idea, the brief, and the spec. Record them verbatim and pass them on verbatim; `carry` does the passing.
 - Keep your own context small: hand-backs are short by contract. Read files only to write a checkpoint PR body.

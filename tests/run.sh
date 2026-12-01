@@ -161,5 +161,26 @@ is  "a forward-port with a resolved conflict counts as ported" "$(bash "$F/relea
 is  "then the patch candidate is cut from the release branch" "$(bash "$F/release.sh" "$C" patch 0.1.1 2>/dev/null)" v0.1.1-rc.1
 is  "on the release branch's head, not main's" "$(git -C "$C" rev-parse 'v0.1.1-rc.1^{commit}')" "$fixsha"
 
+# ---------------------------------------------------------------- brakes
+C=$(newrepo brakes)
+has "the first attempt is counted" "$(bash "$F/attempt.sh" "$C" build:7)" "ATTEMPT 1 of 3"
+bash "$F/attempt.sh" "$C" build:7 >/dev/null; bash "$F/attempt.sh" "$C" build:7 >/dev/null
+out=$(bash "$F/attempt.sh" "$C" build:7); is "the cap stops a fourth attempt" "$?" 3
+has "and says so" "$out" "EXHAUSTED build:7"
+has "another key still runs" "$(bash "$F/attempt.sh" "$C" spec)" "ATTEMPT 1 of 3 (run 4 of"
+bash "$F/attempt.sh" "$C" clear build:7; has "clear resets a key" "$(bash "$F/attempt.sh" "$C" build:7)" "ATTEMPT 1 of 3"
+ledger "$C" set runs 60
+out=$(bash "$F/attempt.sh" "$C" verify); has "the run budget stops the line" "$out" "EXHAUSTED run budget"
+bash "$F/attempt.sh" "$C" unblock >/dev/null; has "unblock clears the counts" "$(bash "$F/attempt.sh" "$C" verify)" "ATTEMPT 1 of 3 (run 1 of"
+has "a session takes the lock" "$(bash "$F/lock.sh" "$C" acquire s1)" "locked by s1"
+out=$(bash "$F/lock.sh" "$C" acquire s2); is "a second session is refused" "$?" 3
+has "and told who holds it" "$out" "LOCKED by s1"
+has "the holder can refresh its own lock" "$(bash "$F/lock.sh" "$C" acquire s1)" "locked by s1"
+printf 's1\n%s\n' $(( $(date +%s) - 3 * 3600 )) > "$C/.factory/out/lock"
+has "a stale lock is taken over" "$(bash "$F/lock.sh" "$C" acquire s2)" "locked by s2"
+bash "$F/lock.sh" "$C" release s1 >/dev/null; has "only the holder releases" "$(bash "$F/lock.sh" "$C" status)" "locked by s2"
+bash "$F/lock.sh" "$C" release s2 >/dev/null; is "released is free" "$(bash "$F/lock.sh" "$C" status)" free
+is "the lock file is not committed" "$(git -C "$C" status --porcelain | wc -l | tr -d ' ')" 0
+
 echo "scripts: $pass pass, $fail fail"
 [ "$fail" = 0 ]
