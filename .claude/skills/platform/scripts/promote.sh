@@ -141,9 +141,19 @@ record failure "$target failed its smoke test or rollout"
 if [ "$env" = prod ] && [ -n "$previous" ] && [ "$previous" != 0000000000000000000000000000000000000000 ]; then
   info "rolling prod back to $previous"
   land_pin "$previous" "$prev_tag" "$slug: roll prod back to $previous ($target failed)" >/dev/null \
-    && wait_live "$previous" >/dev/null && sha=$previous && record success "rolled back from $target" \
+    && wait_live "$previous" >/dev/null && sha=$previous && target="rollback from $target" && record success "$target" \
     && echo "ROLLED BACK prod to $previous" || echo "ROLLBACK FAILED: prod needs a human now"
-elif [ "$env" = prod ]; then
+fi
+if [ "$env" = prod ] && [ "$mode" = after ]; then
+  # The release was published before prod proved it: say so on the Release page.
+  rel=$(echo "$target" | sed -nE 's/.*(v[0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+  [ -n "$rel" ] && gh release edit "$rel" -R "$repo" --prerelease --latest=false \
+    --notes "$(gh release view "$rel" -R "$repo" --json body --jq .body)
+
+> **Failed in production.** This release failed its production smoke test. See the prod Deployments for what prod runs now." >/dev/null 2>&1 \
+    && echo "MARKED $rel as a pre-release: it failed in production"
+fi
+if [ "$env" = prod ] && { [ -z "$previous" ] || [ "$previous" = 0000000000000000000000000000000000000000 ]; }; then
   echo "NO ROLLBACK TARGET: this was prod's first release, so the failed version is still serving. Fix forward."
 fi
 echo "FAILED $env $target"; exit 1
