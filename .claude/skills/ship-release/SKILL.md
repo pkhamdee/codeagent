@@ -1,17 +1,17 @@
 ---
 name: ship-release
-description: Stage 6 of the factory. Turn a verified product into a release, with docs a stranger can follow, a changelog, a version tag, and a release note that tells the human what to look at. Use when the orchestrator starts a ship run, or when asked to cut a release.
+description: Stage 6 of the factory. Turn a verified product into a release, with docs a stranger can follow, a changelog, a version, and a release note that tells the human what to look at. The orchestrator then cuts release/N.x, tags it, and publishes the GitHub Release. Use when the orchestrator starts a ship run, or when asked to cut a release.
 ---
 
 # Ship the release
 
 The product is verified. Shipping makes it usable by someone who was not here, and reviewable by the human who was asleep. The release note is the first thing they read.
 
-Your prompt names the release target. `local` means everything stays on this machine. `github` means the human authorized a private GitHub repo and a release for this idea. Anything beyond the target is not yours to do.
+You prepare the release on the run's branch. The orchestrator does the rest, after the gate passes: it merges your branch through a pull request, then (as in pkhamdee/eshop-infra's tag-based release workflow) cuts or updates `release/<major>.x` from `main`, pushes an annotated tag `vX.Y.Z` on it, and publishes a GitHub Release whose notes are `.factory/RELEASE.md`. You never push, tag, or create a release. Deploying and publishing packages are not part of a factory release: they go under "Left for you".
 
 ## 1. Confirm the base
 
-Read `.factory/verify-report.md`. Its verdict must be `VERIFIED`, for the commit you are on or an ancestor with only docs since. Run `bash .factory/check.sh`. If either fails, stop and log it. Do not ship around a red check.
+Read `.factory/verify-report.md`. Its verdict must be `VERIFIED`, for `origin/main` or an ancestor with only docs since. Run `bash .factory/check.sh`. If either fails, stop and log it. Do not ship around a red check.
 
 ## 2. Docs a stranger can follow
 
@@ -21,15 +21,15 @@ Use the `writing` skill. Write or tighten `README.md`:
 - Quickstart: the exact commands from an empty machine to the first useful result, with the output to expect.
 - Usage: each First release behavior with one real example.
 - Configuration and data: where state lives, and how to reset it.
-- Development: how to run `check.sh`, and where the spec and tickets live.
+- Development: how to run `check.sh`, where the spec lives, that tickets are the repo's `factory:ticket` issues, and that every change lands on `main` by pull request from an `issue/<n>-<slug>` branch.
 
-Then prove the quickstart. Clone the repo to a temp dir and run the commands exactly as written. Fix the README or the product until they work as written.
+Then prove the quickstart. Clone your branch to a temp dir (`git clone -b <branch> <product> /tmp/ship-<slug>`) and run the commands exactly as written. Fix the README or the product until they work as written.
 
 Add a `LICENSE` only if the idea names one. Otherwise note the gap in the release note.
 
 ## 3. Changelog and version
 
-Write `CHANGELOG.md` with one entry for this version: what a user can now do, in their words, grouped as Added, Changed, Fixed. The first release is `v0.1.0` unless the idea says otherwise. Set the version wherever the stack keeps it.
+Write `CHANGELOG.md` with one entry for this version: what a user can now do, in their words, grouped as Added, Changed, Fixed. The first release is `v0.1.0` unless the idea says otherwise. A later release takes the next version after the newest `v*` tag (`git tag -l 'v*' --sort=-v:refname | head -1`): minor for new behavior, patch for fixes only. Set the version wherever the stack keeps it.
 
 ## 4. Build the artifact
 
@@ -40,7 +40,7 @@ Produce what the brief's Release target names: an installable package, a binary,
 Write `.factory/RELEASE.md`:
 
 ```markdown
-# <Title> v0.1.0
+# <Title> vX.Y.Z
 
 ## What you got
 Three to six lines on what the product does now.
@@ -62,22 +62,19 @@ What deserves the human's scrutiny, most important first:
 ## Not in this release
 The Later list from the brief.
 
-## To publish
-What is left for the human to do: push, publish, deploy, add a license, set secrets.
-Give exact commands.
+## Left for you
+What the factory does not do: deploy, publish a package, add a license, set secrets,
+make the repository public. Give exact commands.
 ```
+
+The first line must be `# <Title> vX.Y.Z`. The orchestrator reads the version from it and uses the first line as the GitHub Release title. Write the rest for a GitHub Release page: issue and PR numbers as `#<n>` link themselves.
 
 Build the Attention section from the whole of `.factory/decisions.tsv`, not from memory. Then start the `cold-reader` agent on `decisions.tsv` and `RELEASE.md` and ask what a casual skim would miss. Add what it finds.
 
-## 6. Tag
+## 6. Commit
 
-Commit everything, then tag the release commit: `git -C <product> tag -a v0.1.0 -m "v0.1.0"`. The tag must sit on HEAD with a clean tree. If you commit again, move the tag to the new HEAD before exiting.
+Commit everything on the run's branch. `git -C <product> status --porcelain` must print nothing. Do not tag: tag `vX.Y.Z` must not exist when you exit, or the gate fails.
 
-## 7. Publish, only as far as the target allows
-
-- `local`. Stop here. The To publish section tells the human the rest.
-- `github`. Create a private repo with `gh repo create <slug> --private --source <product> --push`, push the tag, and create the release with `gh release create v0.1.0 --notes-file .factory/RELEASE.md`. Never make a repo public. Never deploy. If `gh` is not authenticated, finish the local release and say so under To publish.
-
-Log the version, the artifact, and what was and was not published with `decision-log`. If logging dirties the tree, commit and move the tag.
+Log the version, the artifact, and what is left for the human with `decision-log`, then commit again.
 
 Sources: superpowers `finishing-a-development-branch` (verify before integrating, never ship red); pstack `show-me-your-work` (Attention section, cold review of the trail), `technical-writing`, `unslop`.

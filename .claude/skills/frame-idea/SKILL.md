@@ -11,7 +11,7 @@ Output: `<product>/.factory/brief.md`, committed.
 
 ## 1. Read before you ask
 
-Read `.factory/idea.md` twice. Its frontmatter gives the title and the release target. Anything the human wrote is a decision. Never reopen it.
+Read `.factory/idea.md` twice. Its frontmatter gives the title and the GitHub repository. If the repository already had code before this idea, read enough of it to frame the idea as a change to that product. Anything the human wrote is a decision. Never reopen it.
 
 Then look outward. Find two or three existing things that solve a neighboring problem and note what they do well and badly. Search the web if you have the tool. Say in the brief what you looked for and what you found.
 
@@ -83,7 +83,7 @@ The behaviors deliberately left out.
 One line each: the question, my call, what it costs if wrong. Mark one-way doors.
 
 ## Release target
-`local` or `github`, from the idea file, and what a release consists of for this product
+What a release consists of for this product. Every release is a `release/N.x` branch, a `vX.Y.Z` tag, and a GitHub Release in the product's repository; say what else the artifact is (a package, a binary, a container image, a static build) and what is left for the human, such as a deploy
 (a tagged repo that installs and runs from the README, a built binary, a container image).
 
 ## Rigor

@@ -17,10 +17,10 @@ From the factory root:
 
 The helper stamps the time, writes the header on first use, and strips tabs and newlines.
 
-- **phase.** The stage, or the stage and ticket: `spec`, `build:03`.
+- **phase.** The stage, or the stage and ticket issue: `spec`, `build:#12`.
 - **decision.** What you chose or did, one line.
 - **why.** The reason in plain words. If a principle drove it, name it.
-- **evidence.** A pointer that resolves: a commit SHA, a `file:line`, a path under `.factory/evidence/`. Never a paragraph.
+- **evidence.** A pointer that resolves: a commit SHA, a `file:line`, a path under `.factory/evidence/`, an issue or pull request as `#<n>`. Never a paragraph.
 - **result.** The outcome: `tests green`, `reverted`, `open`, `INCONCLUSIVE`.
 
 ## What earns a row

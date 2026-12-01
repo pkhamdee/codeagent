@@ -1,6 +1,6 @@
 ---
 title: A short name for the product
-release: local
+repo: your-github-user/product-name
 ---
 
 Say what you want in your own words. A paragraph is enough. The factory decides
@@ -13,5 +13,8 @@ note, so write down the things you care about:
 - Any stack, platform, or library you want used.
 - Things you have seen elsewhere and liked or hated.
 
-`release: local` stops at a tagged, documented, verified repo on this machine.
-`release: github` also lets the ship stage create a private GitHub repo and a release.
+`repo:` is the GitHub repository the factory works in. Leave it out for
+`<your gh user>/<slug>`. If it does not exist, the factory creates it as a private
+repo. If it exists, the factory clones it and treats the idea as a change to it.
+Every ticket becomes an issue there, every change a pull request, and the release a
+`release/N.x` branch, a `vX.Y.Z` tag, and a GitHub Release.

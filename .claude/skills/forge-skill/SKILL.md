@@ -28,7 +28,7 @@ grep -rl --include='SKILL.md' -i '<keyword>' vendor/
 1. Copy the folder: `cp -R vendor/<source>/skills/<path> .claude/skills/<new-name>`. Never edit under `vendor/`.
 2. Bend it to this factory:
    - Remove questions to the human. A run decides and logs a ruling. Keep the question as a decision the skill tells the agent to make.
-   - Replace tool and path assumptions: `.cursor/` paths, Cursor model slugs, issue trackers, `docs/superpowers/`. Artifacts live in `<product>/.factory/`.
+   - Replace tool and path assumptions: `.cursor/` paths, Cursor model slugs, `docs/superpowers/`, any issue tracker other than the product's GitHub issues. Artifacts live in `<product>/.factory/`; tickets are GitHub issues in the product's repository, and code lands by pull request (see `slice-tickets` and `build-ticket`).
    - Point cross-references at this factory's skill names. A reference to a skill that does not exist here is a dead end.
    - Remove `disable-model-invocation: true`. Runs invoke skills with the Skill tool.
    - Cut what duplicates `CLAUDE.md` or another skill here.

@@ -5,9 +5,14 @@ description: Stage 3 of the factory. Break the spec into tracer-bullet tickets w
 
 # Slice the tickets
 
-Each ticket is built by a fresh run that has never seen this session. The orchestrator builds the frontier: any ticket whose blockers are all done. Slice so that every finished ticket leaves a product that runs.
+Each ticket is built by a fresh run that has never seen this session, on its own `issue/<n>-<slug>` branch, and lands on `main` through a pull request the orchestrator merges. The orchestrator builds the frontier: any open ticket whose blockers are all closed. Slice so that every merged ticket leaves a product that runs.
 
-Output: `.factory/tickets/NN-<slug>.md`, one file per ticket, committed.
+Output: GitHub issues in the product's repository (`GH_REPO` is set, so plain `gh issue ...` targets it):
+
+- one **spec issue**, labelled `factory:spec`, the parent of every ticket;
+- one **ticket issue** per slice, labelled `factory:ticket` and `ready-for-agent`, a sub-issue of the spec issue, with GitHub's native blocked-by edges.
+
+Slicing notes and decision-log rows are committed on the run's branch.
 
 ## 1. Read
 
@@ -20,6 +25,7 @@ Verification comes before features. Ticket 01 delivers the thinnest end-to-end p
 - The project builds and starts from an empty checkout with one documented command.
 - One trivial behavior works end to end through the real user surface.
 - `.factory/check.sh` exists, is executable, and exits 0 only when the build, the linter or type checker, and the whole test suite pass. It must fail on a failing test. It installs what it needs or says exactly what is missing. The orchestrator runs it after every ticket.
+- `.github/workflows/ci.yml` runs `bash .factory/check.sh` on `pull_request` and on `push` to `main`, on `ubuntu-latest`, with a job timeout. Every later pull request must pass it before the orchestrator merges, so `check.sh` must work on a fresh Linux runner as well as on this machine. Pin each action by commit SHA with a `# vX.Y.Z` comment.
 - `.factory/VERIFY.md` exists, written with the `verify-harness` skill: how to launch the product, drive it like a user, capture evidence, and clean up.
 - The ignore file, formatter, and test runner are set up per the spec's Global constraints.
 
@@ -38,13 +44,21 @@ Give each ticket its blocking edges: only the tickets that truly gate it. Fewer 
 
 For each line under the spec's Review focus, add an acceptance criterion to the ticket that owns that code. Every user story and every Done predicate must be owned by some ticket's criteria. The last ticket is the release polish the brief requires: the README quickstart, first-run and empty states, and the error messages a user will see.
 
-## 5. Write each ticket
+## 5. Publish the issues
+
+Create the spec issue first, then the tickets **in dependency order** (blockers first), so every blocking edge can name a real issue number. Write each body to a temp file and pass it with `--body-file`.
+
+```bash
+gh issue create --title "Spec: <product title>" --label factory:spec --body-file /tmp/spec-issue.md
+# body: two lines on the product, a link to .factory/spec.md on main, and the brief's Done means list
+
+gh issue create --title "<Title>" --label factory:ticket --label ready-for-agent \
+  --parent <spec#> --blocked-by <n>,<n> --body-file /tmp/ticket-NN.md
+```
+
+Leave `--blocked-by` out for a ticket with no blockers. The first ticket you create is the walking skeleton and has none. Each ticket body:
 
 ```markdown
-# NN: <Title>
-
-**Status:** ready
-**Blocked by:** None
 **Stories:** 3, 4, 11
 
 ## What to build
@@ -61,17 +75,19 @@ The end-to-end behavior this ticket makes work, from the user's point of view.
 Constraints from the spec that bind this ticket, copied with their exact values.
 ```
 
-`**Blocked by:**` is `None` or a comma list of earlier ticket numbers such as `01, 03`. `**Status:**` starts as `ready`. The orchestrator parses both lines, so keep them exactly in this form.
+The orchestrator reads the blocked-by edges, the labels, the parent, and the `- [ ]` items under `## Acceptance criteria`. Keep them exactly in this form. Name other tickets as `#<n>` in prose.
 
 Keep file paths and code bodies out. Give interface names, types, and exact values. The builder writes the body.
+
+If an earlier attempt of this stage already created issues, list them first (`gh issue list --label factory:ticket --state all`) and fix or extend them. Never create a duplicate. Close a wrong one with a comment saying which issue replaces it.
 
 ## 6. Self-check, log, commit
 
 - Coverage: walk the spec's user stories and the brief's Done predicates. Each maps to a criterion in some ticket.
 - Consistency: a name produced by one ticket is spelled the same where another consumes it.
 - Each criterion can fail.
-- No ticket is blocked by a later ticket.
-- Log the slicing decisions that were not obvious with `decision-log`.
-- Commit: `tickets: NN slices`.
+- No ticket is blocked by a later ticket. Check with `gh issue list --label factory:ticket --json number,blockedBy`.
+- Log the slicing decisions that were not obvious with `decision-log`, citing issue numbers as evidence.
+- Commit on the run's branch: `tickets: N issues under #<spec>`. Never push.
 
-Sources: mattpocock `to-tickets` (tracer bullets, blocking edges, frontier, expand and contract); superpowers `writing-plans` (interfaces block, right-sizing, self-review); pstack `figure-it-out` (harness before features, riskiest first).
+Sources: mattpocock `to-tickets` and its GitHub issue-tracker conventions (tracer bullets, native blocking edges, sub-issues, frontier, expand and contract), as used in pkhamdee/eshop-infra; superpowers `writing-plans` (interfaces block, right-sizing, self-review); pstack `figure-it-out` (harness before features, riskiest first).

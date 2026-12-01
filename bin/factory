@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """factory: drive ideas through frame -> spec -> tickets -> build -> verify -> ship -> retro.
 
-The orchestrator owns the state machine and the gates. Agents do the work inside
-one stage per headless run; the gate after each run is checked here, by code, so a
-run can never declare itself done. Standard library only.
+The orchestrator owns the state machine, the gates, and every write to GitHub that
+moves code: it pushes branches, opens and merges pull requests, cuts release
+branches, tags, and publishes releases. Agents do the work inside one stage per
+headless run, on a branch the orchestrator checked out, and file tickets as GitHub
+issues. The gate after each run is checked here, by code, so a run can never
+declare itself done. Standard library only, plus the git and gh CLIs.
 """
 from __future__ import annotations
 
@@ -24,7 +27,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 INBOX = ROOT / "ideas" / "inbox"
 ACCEPTED = ROOT / "ideas" / "accepted"
-PRODUCTS = ROOT / "products"
 STAGES = ["frame", "spec", "tickets", "build", "verify", "ship", "retro"]
 SKILL = {
     "frame": "frame-idea",
@@ -46,7 +48,22 @@ DEFAULTS = {
     "check_timeout_min": 20,
     "max_budget_usd": 0,
     "jobs": 2,
+    "work_dir": "~/repos/factory-work",
+    "github_owner": "",
+    "private": True,
+    "merge_method": "squash",
+    "ci_timeout_min": 30,
 }
+LABELS = {
+    "factory:spec": ("5319e7", "The spec issue: parent of this product's tickets"),
+    "factory:ticket": ("0e8a16", "A ticket the factory builds"),
+    "factory:verify": ("d93f0b", "Filed by the verify stage for a proven failure"),
+    "factory:building": ("fbca04", "A factory run is building this ticket now"),
+    "factory:built": ("0e8a16", "The build run finished the ticket; the orchestrator lands it"),
+    "factory:gave-up": ("b60205", "The factory gave up on this ticket; needs a human"),
+    "ready-for-agent": ("c2e0c6", "Fully specified, ready for an AFK agent"),
+}
+GITIGNORE = [".factory/state.json", ".factory/logs/", ".factory/lock", ".factory/out/", ".factory/BLOCKED.md"]
 PRINT_LOCK = threading.Lock()
 
 
@@ -56,6 +73,10 @@ def config() -> dict:
     if f.exists():
         cfg.update(tomllib.loads(f.read_text()))
     return cfg
+
+
+def work_dir(cfg: dict | None = None) -> Path:
+    return Path(os.path.expanduser((cfg or config())["work_dir"])).resolve()
 
 
 def say(slug: str, msg: str) -> None:
@@ -73,6 +94,46 @@ def sh(args: list[str], cwd: Path, timeout: int | None = None) -> subprocess.Com
 
 def git(product: Path, *args: str) -> subprocess.CompletedProcess:
     return sh(["git", *args], product)
+
+
+def git_ok(product: Path, *args: str) -> str:
+    r = git(product, *args)
+    if r.returncode != 0:
+        raise FactoryError(f"git {' '.join(args)} failed: {(r.stderr or r.stdout).strip()[-600:]}")
+    return r.stdout.strip()
+
+
+def commit(product: Path, msg: str) -> None:
+    r = git(product, "commit", "-q", "-m", msg)
+    if r.returncode != 0:
+        git_ok(product, "-c", "user.name=factory", "-c", "user.email=factory@localhost", "commit", "-q", "-m", msg)
+
+
+class FactoryError(Exception):
+    """A git or GitHub step the orchestrator owns did not work."""
+
+
+def gh(repo: str, *args: str, cwd: Path | None = None, stdin: str | None = None,
+       check: bool = True) -> subprocess.CompletedProcess:
+    env = dict(os.environ, GH_REPO=repo, GH_PROMPT_DISABLED="1", NO_COLOR="1")
+    r = subprocess.run(["gh", *args], cwd=cwd or ROOT, env=env, capture_output=True, text=True, input=stdin)
+    if check and r.returncode != 0:
+        raise FactoryError(f"gh {' '.join(args)[:200]} failed: {(r.stderr or r.stdout).strip()[-600:]}")
+    return r
+
+
+def gh_json(repo: str, *args: str) -> object:
+    out = gh(repo, *args).stdout.strip()
+    return json.loads(out) if out else None
+
+
+def default_owner(cfg: dict) -> str:
+    if cfg["github_owner"]:
+        return cfg["github_owner"]
+    r = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        sys.exit("gh is not logged in. Run: gh auth login")
+    return r.stdout.strip()
 
 
 # ---------------------------------------------------------------- ideas
@@ -100,47 +161,129 @@ def cmd_add(a: argparse.Namespace) -> int:
     meta, body = parse_idea(text)
     first = next((l.strip("# ").strip() for l in body.splitlines() if l.strip()), "idea")
     title = a.title or meta.get("title") or first[:70]
-    release = a.release or meta.get("release") or "local"
     slug = slugify(title)
     INBOX.mkdir(parents=True, exist_ok=True)
     n, base = 2, slug
-    while any((d / f"{slug}.md").exists() for d in (INBOX, ACCEPTED)) or (PRODUCTS / slug).exists():
+    while any((d / f"{slug}.md").exists() for d in (INBOX, ACCEPTED)) or (work_dir() / slug).exists():
         slug, n = f"{base}-{n}", n + 1
-    (INBOX / f"{slug}.md").write_text(f"---\ntitle: {title}\nrelease: {release}\n---\n\n{body}\n")
-    print(f"queued ideas/inbox/{slug}.md  (release: {release})\nstart it with: bin/factory run")
+    repo = a.repo or meta.get("repo") or ""
+    front = f"title: {title}\n" + (f"repo: {repo}\n" if repo else "")
+    (INBOX / f"{slug}.md").write_text(f"---\n{front}---\n\n{body}\n")
+    print(f"queued ideas/inbox/{slug}.md  (repo: {repo or '<you>/' + slug})\nstart it with: bin/factory run")
     return 0
 
 
-def accept_inbox() -> None:
-    """Turn each inbox idea into a product repo. Safe to call repeatedly."""
+def accept_inbox(cfg: dict) -> None:
+    """Turn each inbox idea into a GitHub repo with a local clone. Safe to call repeatedly."""
     if not INBOX.exists():
         return
     for f in sorted(INBOX.glob("*.md")):
         if f.name.upper() == "TEMPLATE.MD":
             continue
         slug = slugify(f.stem)
-        product = PRODUCTS / slug
-        fd = product / ".factory"
-        (fd / "logs").mkdir(parents=True, exist_ok=True)
-        if not (fd / "idea.md").exists():
-            shutil.copy(f, fd / "idea.md")
-        if not (product / ".git").exists():
-            git(product, "init", "-q")
-            gi = product / ".gitignore"
-            if not gi.exists():
-                gi.write_text(".factory/state.json\n.factory/logs/\n.factory/lock\n")
-            git(product, "add", "-A")
-            r = git(product, "commit", "-q", "-m", "factory: accept idea")
-            if r.returncode != 0:
-                git(product, "-c", "user.name=factory", "-c", "user.email=factory@localhost",
-                    "commit", "-q", "-m", "factory: accept idea")
-        if not (fd / "state.json").exists():
-            save_state(product, {"slug": slug, "stage": "frame", "status": "active", "attempts": {},
-                                 "runs": 0, "verify_cycles": 0, "blocked_tickets": [],
-                                 "feedback": {}, "history": []})
+        meta, _ = parse_idea(f.read_text())
+        repo = meta.get("repo") or f"{default_owner(cfg)}/{slug}"
+        try:
+            product = provision(slug, repo, f, cfg)
+        except FactoryError as e:
+            say(slug, f"could not set up {repo}: {e}")
+            continue
+        if not (product / ".factory" / "state.json").exists():
+            save_state(product, {"slug": slug, "repo": repo, "stage": "frame", "status": "active",
+                                 "attempts": {}, "runs": 0, "verify_cycles": 0, "blocked_tickets": [],
+                                 "feedback": {}, "history": [], "notes": []})
         ACCEPTED.mkdir(parents=True, exist_ok=True)
         f.rename(ACCEPTED / f.name)
-        say(slug, "accepted idea, product repo ready")
+        say(slug, f"accepted idea -> https://github.com/{repo} (clone: {product})")
+
+
+def provision(slug: str, repo: str, idea: Path, cfg: dict) -> Path:
+    """Make sure the GitHub repo exists, is cloned, has the labels, and carries the idea on main."""
+    product = work_dir(cfg) / slug
+    exists = gh(repo, "repo", "view", repo, "--json", "name", check=False).returncode == 0
+    if not (product / ".git").exists():
+        product.parent.mkdir(parents=True, exist_ok=True)
+        if exists:
+            gh(repo, "repo", "clone", repo, str(product))
+        else:
+            product.mkdir(parents=True, exist_ok=True)
+            git_ok(product, "init", "-q", "-b", "main")
+    fd = product / ".factory"
+    (fd / "logs").mkdir(parents=True, exist_ok=True)
+    if not exists:
+        shutil.copy(idea, fd / "idea.md")
+        ensure_gitignore(product)
+        git_ok(product, "add", "-A")
+        commit(product, "factory: accept idea")
+        vis = "--private" if cfg["private"] else "--public"
+        gh(repo, "repo", "create", repo, vis, "--source", str(product), "--remote", "origin", "--push",
+           "--description", parse_idea(idea.read_text())[0].get("title", slug))
+        gh(repo, "repo", "edit", repo, "--delete-branch-on-merge", "--enable-squash-merge", check=False)
+        ensure_labels(repo)
+        note = protect_main(repo)
+        if note:
+            say(slug, note)
+        return product
+    # An existing repository: the idea arrives through a pull request like any other change.
+    ensure_labels(repo)
+    git_ok(product, "fetch", "-q", "origin")
+    main = default_branch(product)
+    current = product / ".factory" / "idea.md"
+    if current.exists() and current.read_text() == idea.read_text():
+        return product
+    git_ok(product, "checkout", "-q", "-B", "factory/accept", f"origin/{main}")
+    shutil.copy(idea, fd / "idea.md")
+    ensure_gitignore(product)
+    git_ok(product, "add", "-A")
+    commit(product, "factory: accept idea")
+    err = land(product, repo, "factory/accept", "factory: accept idea",
+               "The idea this factory run works from.", cfg)
+    if err:
+        raise FactoryError(err)
+    return product
+
+
+def ensure_gitignore(product: Path) -> None:
+    gi = product / ".gitignore"
+    have = gi.read_text().splitlines() if gi.exists() else []
+    add = [l for l in GITIGNORE if l not in have]
+    if add:
+        gi.write_text("\n".join(have + add) + "\n")
+
+
+def ensure_labels(repo: str) -> None:
+    for name, (color, desc) in LABELS.items():
+        gh(repo, "label", "create", name, "--color", color, "--description", desc, "--force", check=False)
+
+
+def protect_main(repo: str) -> str | None:
+    """Pull requests only on the default branch: no direct pushes, no force pushes, no deletion."""
+    have = gh(repo, "api", f"repos/{repo}/rulesets", "--jq", ".[].name", check=False)
+    if have.returncode == 0 and "Protect main" in have.stdout.splitlines():
+        return None
+    body = {"name": "Protect main", "target": "branch", "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+                      {"type": "pull_request", "parameters": {
+                          "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": False,
+                          "require_code_owner_review": False, "require_last_push_approval": False,
+                          "required_review_thread_resolution": False}}]}
+    r = gh(repo, "api", "-X", "POST", f"repos/{repo}/rulesets", "--input", "-",
+           stdin=json.dumps(body), check=False)
+    if r.returncode != 0:
+        return (f"could not protect main on {repo} ({(r.stderr or r.stdout).strip()[:160]}). "
+                "GitHub Free does not enforce rulesets on private repos. The factory still lands "
+                "every change through a pull request.")
+    return None
+
+
+def default_branch(product: Path) -> str:
+    r = git(product, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if r.returncode == 0 and r.stdout.strip():
+        return r.stdout.strip().split("/", 1)[1]
+    git(product, "remote", "set-head", "origin", "--auto")
+    r = git(product, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    return r.stdout.strip().split("/", 1)[1] if r.returncode == 0 and r.stdout.strip() else "main"
 
 
 # ---------------------------------------------------------------- state
@@ -157,9 +300,10 @@ def save_state(product: Path, st: dict) -> None:
 
 
 def products(slugs: list[str] | None = None) -> list[Path]:
-    if not PRODUCTS.exists():
+    wd = work_dir()
+    if not wd.exists():
         return []
-    out = [p for p in sorted(PRODUCTS.iterdir()) if (p / ".factory" / "state.json").exists()]
+    out = [p for p in sorted(wd.iterdir()) if (p / ".factory" / "state.json").exists()]
     if slugs:
         missing = set(slugs) - {p.name for p in out}
         if missing:
@@ -168,33 +312,181 @@ def products(slugs: list[str] | None = None) -> list[Path]:
     return out
 
 
-def release_target(product: Path) -> str:
-    meta, _ = parse_idea((product / ".factory" / "idea.md").read_text())
-    return meta.get("release", "local").lower()
+def repo_of(product: Path) -> str:
+    return load_state(product)["repo"]
 
 
 # ---------------------------------------------------------------- tickets
 
 def tickets(product: Path) -> list[dict]:
+    """Every factory ticket in the product's GitHub repo, lowest issue number first."""
+    rows = gh_json(repo_of(product), "issue", "list", "--label", "factory:ticket", "--state", "all",
+                   "--limit", "1000", "--json", "number,title,state,body,labels,blockedBy,parent,url") or []
     out = []
-    for f in sorted((product / ".factory" / "tickets").glob("[0-9]*.md")):
-        text = f.read_text()
-        num = re.match(r"(\d+)", f.name).group(1)
-        status = re.search(r"^\*\*Status:\*\*\s*([a-z-]+)", text, re.M)
-        blocked = re.search(r"^\*\*Blocked by:\*\*\s*(.*)$", text, re.M)
-        deps = re.findall(r"\d+", blocked.group(1)) if blocked else []
-        out.append({"num": num, "path": f, "status": status.group(1) if status else None,
-                    "deps": [d.zfill(len(num)) for d in deps],
-                    "has_blocked_line": bool(blocked),
-                    "criteria": len(re.findall(r"^- \[[ xX]\]", text, re.M))})
-    return out
+    for i in rows:
+        body = i.get("body") or ""
+        crit = re.search(r"^#+\s*Acceptance criteria.*?\n(.*?)(?=^#+\s|\Z)", body, re.S | re.M | re.I)
+        deps = (i.get("blockedBy") or {}).get("nodes") or []
+        out.append({"num": i["number"], "title": i["title"], "url": i["url"],
+                    "open": i["state"] == "OPEN",
+                    "labels": {l["name"] for l in i.get("labels") or []},
+                    "deps": [d["number"] for d in deps],
+                    "open_deps": [d["number"] for d in deps if d.get("state") == "OPEN"],
+                    "parent": (i.get("parent") or {}).get("number"),
+                    "criteria": len(re.findall(r"^\s*- \[[ xX]\]", crit.group(1), re.M)) if crit else 0,
+                    "unticked": len(re.findall(r"^\s*- \[ \]", crit.group(1), re.M)) if crit else 0})
+    return sorted(out, key=lambda t: t["num"])
 
 
 def frontier(product: Path, st: dict) -> list[dict]:
-    ts = tickets(product)
-    done = {t["num"] for t in ts if t["status"] == "done"}
-    return [t for t in ts if t["status"] != "done" and t["num"] not in st["blocked_tickets"]
-            and all(d in done for d in t["deps"])]
+    return [t for t in tickets(product) if t["open"] and t["num"] not in st["blocked_tickets"]
+            and not t["open_deps"]]
+
+
+def spec_issue(product: Path) -> int | None:
+    """The open spec issue for the idea in flight (a repo can hold several ideas over time)."""
+    rows = gh_json(repo_of(product), "issue", "list", "--label", "factory:spec", "--state", "open",
+                   "--json", "number", "--limit", "20") or []
+    return max((r["number"] for r in rows), default=None)
+
+
+# ---------------------------------------------------------------- branches and pull requests
+
+def stage_branch(stage: str, st: dict, ticket: dict | None) -> str | None:
+    if stage == "build":
+        return f"issue/{ticket['num']}-{slugify(ticket['title'])[:40].strip('-')}"
+    if stage == "verify":
+        return f"factory/verify-{st['verify_cycles'] + 1}"
+    if stage == "retro":
+        return None
+    return f"factory/{stage}"
+
+
+def prepare_branch(product: Path, branch: str | None) -> None:
+    """Check out the run's branch: continue it if an earlier attempt left one, else fork it from main."""
+    git_ok(product, "fetch", "-q", "--prune", "origin")
+    main = default_branch(product)
+    current = git(product, "branch", "--show-current").stdout.strip()
+    target = branch or main
+    if current == target:
+        if not branch and not dirty(product):
+            git_ok(product, "merge", "-q", "--ff-only", f"origin/{main}")
+        return
+    if dirty(product):
+        git_ok(product, "stash", "push", "-u", "-q", "-m", f"factory: left by a dead run on {current}")
+    if not branch:
+        git_ok(product, "checkout", "-q", main)
+        git_ok(product, "merge", "-q", "--ff-only", f"origin/{main}")
+    elif git(product, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0:
+        git_ok(product, "checkout", "-q", branch)
+    elif git(product, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}").returncode == 0:
+        git_ok(product, "checkout", "-q", "-B", branch, f"origin/{branch}")
+    else:
+        git_ok(product, "checkout", "-q", "-B", branch, f"origin/{main}")
+
+
+def ahead(product: Path, branch: str) -> int:
+    main = default_branch(product)
+    r = git(product, "rev-list", "--count", f"origin/{main}..{branch}")
+    return int(r.stdout.strip() or 0) if r.returncode == 0 else 0
+
+
+def land(product: Path, repo: str, branch: str, title: str, body: str, cfg: dict) -> str | None:
+    """Push the branch, open or update its pull request, wait for its checks, merge it, and
+    bring local main up to date. Returns None when merged (or nothing to land), else the reason."""
+    if ahead(product, branch) == 0:
+        return None
+    main = default_branch(product)
+    try:
+        r = git(product, "push", "-q", "-u", "origin", branch)
+        if r.returncode != 0:
+            git_ok(product, "push", "-q", "-u", "--force-with-lease", "origin", branch)
+        prs = gh_json(repo, "pr", "list", "--head", branch, "--state", "open", "--json", "number,url") or []
+        if prs:
+            num = prs[0]["number"]
+            gh(repo, "pr", "edit", str(num), "--title", title, "--body", body, cwd=product)
+        else:
+            url = gh(repo, "pr", "create", "--base", main, "--head", branch, "--title", title,
+                     "--body", body, cwd=product).stdout.strip().splitlines()[-1]
+            num = int(url.rstrip("/").rsplit("/", 1)[1])
+        err = wait_checks(product, repo, num, branch, cfg)
+        if err:
+            return f"pull request #{num} is not mergeable: {err}"
+        r = gh(repo, "pr", "merge", str(num), f"--{cfg['merge_method']}", "--delete-branch", cwd=product, check=False)
+        if r.returncode != 0:
+            state = gh_json(repo, "pr", "view", str(num), "--json", "state") or {}
+            if state.get("state") != "MERGED":
+                return f"merging pull request #{num} failed: {(r.stderr or r.stdout).strip()[-400:]}"
+        git_ok(product, "fetch", "-q", "--prune", "origin")
+        if git(product, "branch", "--show-current").stdout.strip() != main:
+            git_ok(product, "checkout", "-q", main)
+        git_ok(product, "reset", "-q", "--hard", f"origin/{main}")
+        git(product, "branch", "-q", "-D", branch)
+        return None
+    except FactoryError as e:
+        return str(e)
+
+
+def wait_checks(product: Path, repo: str, num: int, branch: str, cfg: dict) -> str | None:
+    """Wait until every check on the pull request has finished. A red check is a failed gate."""
+    has_ci = bool(git(product, "ls-tree", "-r", "--name-only", branch, ".github/workflows").stdout.strip())
+    deadline = time.time() + cfg["ci_timeout_min"] * 60
+    first_seen = time.time() + 180  # GitHub needs a moment to register a workflow run
+    while True:
+        rollup = (gh_json(repo, "pr", "view", str(num), "--json", "statusCheckRollup,mergeable") or {})
+        checks = rollup.get("statusCheckRollup") or []
+        if not checks and (not has_ci or time.time() > first_seen):
+            return None if not has_ci else ("the repo has workflows but no check started on the pull "
+                                             "request within 3 minutes. Is the workflow triggered by pull_request?")
+        pending = [c for c in checks if (c.get("status") or c.get("state")) in
+                   ("QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED")]
+        if checks and not pending:
+            bad = [c for c in checks if (c.get("conclusion") or c.get("state")) not in
+                   ("SUCCESS", "NEUTRAL", "SKIPPED")]
+            if not bad:
+                return None
+            lines = [f"{c.get('name') or c.get('context')}: {c.get('conclusion') or c.get('state')} "
+                     f"{c.get('detailsUrl') or c.get('targetUrl') or ''}" for c in bad]
+            m = re.search(r"/actions/runs/(\d+)", lines[0])
+            if m:
+                log = gh(repo, "run", "view", m.group(1), "--log-failed", check=False).stdout
+                lines.append("Failed log, last lines:\n" + "\n".join(log.strip().splitlines()[-40:]))
+            return "CI failed:\n" + "\n".join(lines)
+        if time.time() > deadline:
+            return f"checks still running after {cfg['ci_timeout_min']} minutes"
+        time.sleep(20)
+
+
+def publish_release(product: Path, repo: str, version: str, cfg: dict) -> str | None:
+    """Cut or update release/N.x from main, tag vX.Y.Z on it, and publish the GitHub Release.
+    Each step is skipped when already done, so a failed release is finished by running again."""
+    tag = f"v{version}"
+    rb = f"release/{version.split('.')[0]}.x"
+    main = default_branch(product)
+    try:
+        git_ok(product, "fetch", "-q", "--prune", "--tags", "origin")
+        if git(product, "rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode != 0:
+            if git(product, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{rb}").returncode == 0:
+                # Bring main into the release branch as one merge whose tree is exactly main's.
+                tree = git_ok(product, "rev-parse", f"origin/{main}^{{tree}}")
+                if tree == git_ok(product, "rev-parse", f"origin/{rb}^{{tree}}"):
+                    head = git_ok(product, "rev-parse", f"origin/{rb}")
+                else:
+                    head = git_ok(product, "commit-tree", tree, "-p", f"origin/{rb}", "-p", f"origin/{main}",
+                                  "-m", f"Merge {main} into {rb} for {tag}")
+            else:
+                head = git_ok(product, "rev-parse", f"origin/{main}")
+            git_ok(product, "push", "-q", "origin", f"{head}:refs/heads/{rb}")
+            git_ok(product, "tag", "-a", tag, head, "-m", f"{tag}")
+        git_ok(product, "push", "-q", "origin", f"refs/tags/{tag}")
+        if gh(repo, "release", "view", tag, check=False).returncode != 0:
+            notes = product / ".factory" / "RELEASE.md"
+            title = (notes.read_text().splitlines() or [tag])[0].lstrip("# ").strip()
+            gh(repo, "release", "create", tag, "--verify-tag", "--title", title,
+               "--notes-file", str(notes), cwd=product)
+        return None
+    except FactoryError as e:
+        return str(e)
 
 
 # ---------------------------------------------------------------- gates
@@ -230,6 +522,18 @@ def dirty(product: Path) -> str | None:
     return f"uncommitted changes in the product repo:\n{out[:800]}" if out else None
 
 
+def on_branch(product: Path, ctx: dict) -> str | None:
+    want = ctx.get("branch")
+    have = git(product, "branch", "--show-current").stdout.strip()
+    if want and have != want:
+        return f"the run left the repo on branch '{have}', not '{want}'. Commit on the branch the prompt names."
+    return None
+
+
+def committed(product: Path, ctx: dict) -> str | None:
+    return on_branch(product, ctx) or dirty(product)
+
+
 def gate_frame(product: Path, st, cfg, ctx) -> str | None:
     f = product / ".factory" / "brief.md"
     err = need_headings(f, ["Why", "Goals", "Non-goals", "Done means", "Assumptions", "Release target"])
@@ -238,7 +542,7 @@ def gate_frame(product: Path, st, cfg, ctx) -> str | None:
     sec = re.search(r"^#+\s*Done means.*?\n(.*?)(?=^#+\s|\Z)", f.read_text(), re.S | re.M | re.I)
     if not sec or not re.search(r"^- \[ \]", sec.group(1), re.M):
         return "brief.md 'Done means' needs at least one '- [ ]' predicate a command or a user action can pass or fail"
-    return dirty(product)
+    return committed(product, ctx)
 
 
 def gate_spec(product: Path, st, cfg, ctx) -> str | None:
@@ -251,38 +555,42 @@ def gate_spec(product: Path, st, cfg, ctx) -> str | None:
         return "spec-review.md does not exist (the cold-reader check of the spec was not recorded)"
     if not (product / "GLOSSARY.md").exists():
         return "GLOSSARY.md does not exist at the product root"
-    return dirty(product)
+    return committed(product, ctx)
 
 
 def gate_tickets(product: Path, st, cfg, ctx) -> str | None:
-    ts = tickets(product)
+    parent = spec_issue(product)
+    if parent is None:
+        return "no issue labelled factory:spec (the parent issue every ticket is a sub-issue of)"
+    ts = [t for t in tickets(product) if t["open"]]
     if not ts:
-        return "no ticket files under .factory/tickets/ (expected NN-slug.md)"
+        return "no open issues labelled factory:ticket"
     nums = {t["num"] for t in ts}
     for t in ts:
-        if t["status"] not in ("ready", "done"):
-            return f"ticket {t['num']}: '**Status:**' must be ready (found {t['status']})"
-        if not t["has_blocked_line"]:
-            return f"ticket {t['num']}: missing '**Blocked by:**' line"
+        if "ready-for-agent" not in t["labels"]:
+            return f"ticket #{t['num']}: missing the ready-for-agent label"
+        if t["parent"] != parent:
+            return f"ticket #{t['num']}: not a sub-issue of the spec issue #{parent}"
         if t["criteria"] == 0:
-            return f"ticket {t['num']}: no '- [ ]' acceptance criteria"
-        bad = [d for d in t["deps"] if d not in nums or d >= t["num"]]
+            return f"ticket #{t['num']}: no '- [ ]' items under an 'Acceptance criteria' heading"
+        bad = [d for d in t["open_deps"] if d not in nums or d >= t["num"]]
         if bad:
-            return f"ticket {t['num']}: blocked by {bad}, which is missing or not an earlier ticket"
+            return f"ticket #{t['num']}: blocked by {bad}, which is not an earlier open factory:ticket issue"
     if ts[0]["deps"]:
-        return "the first ticket must have no blockers (it is the walking skeleton)"
-    return dirty(product)
+        return f"the first ticket #{ts[0]['num']} must have no blockers (it is the walking skeleton)"
+    return committed(product, ctx)
 
 
 def gate_build(product: Path, st, cfg, ctx) -> str | None:
     t = next((x for x in tickets(product) if x["num"] == ctx["ticket"]), None)
     if t is None:
-        return f"ticket {ctx['ticket']} file disappeared"
-    if t["status"] != "done":
-        return f"ticket {t['num']} status is '{t['status']}', not done"
-    if git(product, "rev-parse", "HEAD").stdout.strip() == ctx["head_before"]:
-        return "no new commit was made for this ticket"
-    return dirty(product) or run_check(product, cfg)
+        return f"issue #{ctx['ticket']} is no longer a factory:ticket"
+    if "factory:built" not in t["labels"]:
+        return (f"issue #{t['num']} does not carry the factory:built label. Add it only when every acceptance "
+                "criterion is ticked in the issue body or carries a ruling.")
+    if ahead(product, ctx["branch"]) == 0:
+        return f"branch {ctx['branch']} has no commits that are not on main"
+    return committed(product, ctx) or run_check(product, cfg)
 
 
 def gate_verify(product: Path, st, cfg, ctx) -> str | None:
@@ -292,31 +600,46 @@ def gate_verify(product: Path, st, cfg, ctx) -> str | None:
     m = re.search(r"^Verdict:\s*(VERIFIED|NOT VERIFIED|INCONCLUSIVE)\s*$", f.read_text(), re.M)
     if not m:
         return "verify-report.md needs a line 'Verdict: VERIFIED', 'Verdict: NOT VERIFIED' or 'Verdict: INCONCLUSIVE'"
-    err = dirty(product)
+    err = committed(product, ctx)
     if err:
         return err
-    open_tickets = [t for t in tickets(product) if t["status"] != "done"]
+    ctx["verdict"] = m.group(1)
+    open_tickets = [t for t in tickets(product) if t["open"]]
     if m.group(1) == "VERIFIED":
         if open_tickets:
-            return "verdict is VERIFIED but there are open tickets; a verified product has none"
+            return "verdict is VERIFIED but there are open factory:ticket issues; a verified product has none"
         return run_check(product, cfg)
     if not open_tickets:
-        return (f"verdict is {m.group(1)} but no ticket was filed. File one ready ticket per failure "
-                "(or per thing you could not verify, saying what would make it verifiable)")
+        return (f"verdict is {m.group(1)} but no ticket was filed. File one ready-for-agent factory:ticket issue "
+                "per failure (or per thing you could not verify, saying what would make it verifiable)")
     ctx["rebuild"] = True
     return None
+
+
+def release_version(product: Path) -> str | None:
+    f = product / ".factory" / "RELEASE.md"
+    first = f.read_text().splitlines()[0] if f.exists() and f.read_text().strip() else ""
+    m = re.search(r"\bv(\d+\.\d+\.\d+)\b", first)
+    return m.group(1) if m else None
 
 
 def gate_ship(product: Path, st, cfg, ctx) -> str | None:
     fd = product / ".factory"
     if not (fd / "RELEASE.md").exists():
         return ".factory/RELEASE.md does not exist"
+    version = release_version(product)
+    if not version:
+        return ".factory/RELEASE.md's first line must name the version, like '# Title v0.1.0'"
     if not (product / "README.md").exists():
         return "README.md does not exist at the product root"
-    tags = git(product, "tag", "--points-at", "HEAD").stdout.split()
-    if not any(re.match(r"v\d", t) for t in tags):
-        return "HEAD carries no version tag (expected something like v0.1.0 on the release commit)"
-    return dirty(product) or run_check(product, cfg)
+    if not (product / "CHANGELOG.md").exists() or f"{version}" not in (product / "CHANGELOG.md").read_text():
+        return f"CHANGELOG.md has no entry for {version}"
+    git(product, "fetch", "-q", "--tags", "origin")
+    if git(product, "rev-parse", "-q", "--verify", f"refs/tags/v{version}").returncode == 0 \
+            and not st.get("releasing"):
+        return f"tag v{version} already exists. Pick the next version."
+    ctx["version"] = version
+    return committed(product, ctx) or run_check(product, cfg)
 
 
 def gate_retro(product: Path, st, cfg, ctx) -> str | None:
@@ -326,31 +649,39 @@ def gate_retro(product: Path, st, cfg, ctx) -> str | None:
 GATES = {"frame": gate_frame, "spec": gate_spec, "tickets": gate_tickets, "build": gate_build,
          "verify": gate_verify, "ship": gate_ship, "retro": gate_retro}
 
+LAND = "Then the orchestrator pushes your branch, opens its pull request, waits for every CI check, and merges it; a red check fails the gate."
+
 GATE_TEXT = {
-    "frame": ".factory/brief.md exists with sections Why, Goals, Non-goals, Done means (with '- [ ]' predicates), Assumptions, Release target; everything committed.",
-    "spec": ".factory/spec.md has sections Problem, Solution, User stories, Implementation decisions, Testing decisions, Out of scope; .factory/spec-review.md and GLOSSARY.md exist; everything committed.",
-    "tickets": ".factory/tickets/NN-slug.md files each carry '**Status:** ready', a '**Blocked by:**' line naming only earlier tickets, and '- [ ]' acceptance criteria; the first ticket has no blockers; everything committed.",
-    "build": "this ticket's '**Status:**' is done, at least one new commit exists, the tree is clean, and `bash .factory/check.sh` exits 0 when the orchestrator runs it.",
-    "verify": ".factory/verify-report.md is freshly written with a 'Verdict:' line. VERIFIED requires no open tickets and a green check.sh. Any other verdict requires a ready ticket per failure. Everything committed.",
-    "ship": ".factory/RELEASE.md and README.md exist, HEAD carries a version tag (vX.Y.Z), the tree is clean, and `bash .factory/check.sh` exits 0.",
+    "frame": f".factory/brief.md exists with sections Why, Goals, Non-goals, Done means (with '- [ ]' predicates), Assumptions, Release target; everything committed on the run's branch. {LAND}",
+    "spec": f".factory/spec.md has sections Problem, Solution, User stories, Implementation decisions, Testing decisions, Out of scope; .factory/spec-review.md and GLOSSARY.md exist; everything committed on the run's branch. {LAND}",
+    "tickets": f"an open issue labelled factory:spec exists; every open issue labelled factory:ticket also carries ready-for-agent, is a sub-issue of the spec issue, has '- [ ]' items under an 'Acceptance criteria' heading, and is blocked (native GitHub dependencies) only by earlier factory:ticket issues; the lowest-numbered open ticket has no blockers; anything you wrote is committed on the run's branch. {LAND}",
+    "build": f"the ticket issue carries the factory:built label, the run's branch has commits not on main, the tree is clean, and `bash .factory/check.sh` exits 0 when the orchestrator runs it. {LAND} The merge closes the issue.",
+    "verify": f".factory/verify-report.md is freshly written with a 'Verdict:' line. VERIFIED requires no open factory:ticket issues and a green check.sh. Any other verdict requires a ready-for-agent factory:ticket issue per failure. Everything committed on the run's branch. {LAND}",
+    "ship": f".factory/RELEASE.md's first line names the version (vX.Y.Z), README.md exists, CHANGELOG.md has an entry for that version, tag vX.Y.Z does not exist yet, the tree is clean, and `bash .factory/check.sh` exits 0. {LAND} After the merge the orchestrator cuts release/N.x, pushes the annotated tag, and publishes the GitHub Release from RELEASE.md.",
     "retro": "none (learnings are advisory).",
 }
 
 
 # ---------------------------------------------------------------- runs
 
-def build_prompt(product: Path, stage: str, st: dict, cfg: dict, key: str, ticket: dict | None) -> str:
+def build_prompt(product: Path, stage: str, st: dict, cfg: dict, key: str, ticket: dict | None,
+                 branch: str | None) -> str:
     attempt = st["attempts"].get(key, 0) + 1
     lines = [
         "You are one factory run: a single unattended stage of the idea-to-release pipeline.",
         "Nobody is watching and nobody will answer a question. Decide, record the ruling, keep going.",
         "",
-        f"Product repo: {product}",
+        f"Product repo (local clone): {product}",
+        f"GitHub repository: {st['repo']} (GH_REPO is set, so every gh command targets it)",
         f"Stage: {stage} (attempt {attempt} of {cfg['max_attempts']})",
-        f"Release target: {release_target(product)}",
     ]
+    if branch:
+        lines.append(f"Branch: {branch} (checked out for you; commit here and stay on it. Never push, and never "
+                     "open, merge, or close a pull request: the orchestrator lands the branch after the gate)")
+    else:
+        lines.append("Branch: none. This stage writes nothing in the product repo.")
     if ticket:
-        lines.append(f"Ticket: {ticket['path']}")
+        lines.append(f"Ticket: issue #{ticket['num']} {ticket['url']} (read it with gh issue view {ticket['num']})")
     lines += [
         "",
         f"Invoke the `{SKILL[stage]}` skill with the Skill tool and follow it to the end.",
@@ -378,10 +709,9 @@ def run_claude(product: Path, stage: str, prompt: str, cfg: dict, n: int, dry: b
     if dry:
         say(product.name, f"dry run, would start: {stage}\n{prompt}\n")
         return False, "dry run"
+    repo = repo_of(product)
     env = dict(os.environ, FACTORY_RUN="1", FACTORY_PRODUCT=str(product), FACTORY_STAGE=stage,
-               FACTORY_ROOT=str(ROOT))
-    if stage == "ship" and release_target(product) != "local":
-        env["FACTORY_ALLOW_PUBLISH"] = "1"
+               FACTORY_ROOT=str(ROOT), FACTORY_REPO=repo, GH_REPO=repo, GH_PROMPT_DISABLED="1")
     log = product / ".factory" / "logs" / f"{n:03d}-{stage}.json"
     try:
         r = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True,
@@ -431,6 +761,23 @@ def _alive(pid: str) -> bool:
         return False
 
 
+def pr_title(stage: str, ticket: dict | None, ctx: dict) -> tuple[str, str]:
+    if stage == "build":
+        body = ""
+        f = ctx["product"] / ".factory" / "out" / "pr-body.md"
+        if f.exists():
+            body = f.read_text().strip()
+            f.unlink()
+        return ticket["title"], f"Closes #{ticket['num']}\n\n{body}".strip()
+    if stage == "verify":
+        return f"verify: {ctx.get('verdict', '').lower()} (cycle {ctx['cycle']})", \
+               "The verify stage's report and evidence. Failures are filed as factory:verify issues."
+    if stage == "ship":
+        return f"ship: v{ctx['version']}", "README, CHANGELOG and release note for the release."
+    titles = {"frame": "frame: brief", "spec": "spec: design, glossary, ADRs", "tickets": "tickets: slicing notes"}
+    return titles[stage], f"The {stage} stage's output. Pipeline record: `.factory/`."
+
+
 def _advance(product: Path, cfg: dict, until: str | None, dry: bool) -> str:
     slug = product.name
     while True:
@@ -445,14 +792,36 @@ def _advance(product: Path, cfg: dict, until: str | None, dry: bool) -> str:
             block(product, st, f"run budget spent ({cfg['max_runs']} runs). Raise max_runs in factory.toml if the work is on track.")
             return "blocked"
 
+        repo = st["repo"]
+        if stage == "ship" and st.get("releasing"):
+            # The ship branch merged but publishing failed last time: finish publishing only.
+            err = publish_release(product, repo, st["releasing"], cfg)
+            if err:
+                block(product, st, f"publishing v{st['releasing']} failed: {err}\n\n"
+                                   "Fix the cause; `bin/factory unblock` then finishes the release.")
+                return "blocked"
+            say(slug, f"published v{st['releasing']}")
+            spec = spec_issue(product)
+            if spec:
+                gh(repo, "issue", "close", str(spec), "--comment",
+                   f"Released as v{st['releasing']}.", check=False)
+            st.pop("releasing")
+            st["stage"] = "retro"
+            save_state(product, st)
+            continue
+
         ticket, key = None, stage
         if stage == "build":
-            fr = frontier(product, st)
+            try:
+                fr = frontier(product, st)
+            except FactoryError as e:
+                block(product, st, f"cannot read the tickets from GitHub: {e}")
+                return "blocked"
             if not fr:
-                left = [t["num"] for t in tickets(product) if t["status"] != "done"]
+                left = [t["num"] for t in tickets(product) if t["open"]]
                 if left:
                     block(product, st, f"no buildable ticket left. Open: {left}; given up on: {st['blocked_tickets']}. "
-                                       "See .factory/decisions.tsv and the last logs.")
+                                       "See .factory/decisions.tsv, the issues, and the last logs.")
                     return "blocked"
                 st["stage"] = "verify"
                 save_state(product, st)
@@ -460,16 +829,34 @@ def _advance(product: Path, cfg: dict, until: str | None, dry: bool) -> str:
                 continue
             ticket, key = fr[0], f"build:{fr[0]['num']}"
 
-        ctx = {"started": time.time(), "ticket": ticket["num"] if ticket else None,
-               "head_before": git(product, "rev-parse", "HEAD").stdout.strip()}
-        prompt = build_prompt(product, stage, st, cfg, key, ticket)
-        label = f"{stage} {ticket['num']}" if ticket else stage
-        say(slug, f"run {st['runs'] + 1}: {label} (attempt {st['attempts'].get(key, 0) + 1})")
+        branch = stage_branch(stage, st, ticket)
+        ctx = {"started": time.time(), "ticket": ticket["num"] if ticket else None, "branch": branch,
+               "product": product, "cycle": st["verify_cycles"] + 1}
+        if not dry:
+            try:
+                prepare_branch(product, branch)
+            except FactoryError as e:
+                block(product, st, f"could not check out {branch or 'main'}: {e}")
+                return "blocked"
+            if ticket:
+                gh(repo, "issue", "edit", str(ticket["num"]), "--add-label", "factory:building",
+                   "--remove-label", "factory:built", check=False)
+        prompt = build_prompt(product, stage, st, cfg, key, ticket, branch)
+        label = f"{stage} #{ticket['num']}" if ticket else stage
+        say(slug, f"run {st['runs'] + 1}: {label} on {branch or 'main'} (attempt {st['attempts'].get(key, 0) + 1})")
         ok, err = run_claude(product, stage, prompt, cfg, st["runs"] + 1, dry)
         if dry:
             return "dry"
         st["runs"] += 1
-        reason = err if not ok else GATES[stage](product, st, cfg, ctx)
+        try:
+            reason = err if not ok else GATES[stage](product, st, cfg, ctx)
+        except FactoryError as e:
+            reason = f"the gate could not read GitHub: {e}"
+        if not reason and branch:
+            title, body = pr_title(stage, ticket, ctx)
+            reason = land(product, repo, branch, title, body, cfg)
+        if ticket:
+            gh(repo, "issue", "edit", str(ticket["num"]), "--remove-label", "factory:building", check=False)
         st["history"].append({"ts": now(), "run": st["runs"], "stage": label,
                               "result": "pass" if not reason else "fail",
                               "reason": (reason or "").splitlines()[0] if reason else ""})
@@ -481,7 +868,12 @@ def _advance(product: Path, cfg: dict, until: str | None, dry: bool) -> str:
                 if stage == "build":
                     st["blocked_tickets"].append(ticket["num"])
                     save_state(product, st)
-                    say(slug, f"giving up on ticket {ticket['num']} after {cfg['max_attempts']} attempts")
+                    gh(repo, "issue", "edit", str(ticket["num"]), "--add-label", "factory:gave-up", check=False)
+                    gh(repo, "issue", "comment", str(ticket["num"]), "--body",
+                       f"The factory gave up on this ticket after {cfg['max_attempts']} attempts. "
+                       f"Its work, if any, is on branch `{branch}`. Last gate failure:\n\n```\n{reason[-3000:]}\n```",
+                       check=False)
+                    say(slug, f"giving up on ticket #{ticket['num']} after {cfg['max_attempts']} attempts")
                     continue
                 if stage == "retro":
                     st["status"] = "released"
@@ -492,9 +884,16 @@ def _advance(product: Path, cfg: dict, until: str | None, dry: bool) -> str:
             save_state(product, st)
             continue
 
-        say(slug, f"gate passed for {label}")
+        say(slug, f"gate passed for {label}" + (", merged" if branch else ""))
         st["feedback"].pop(key, None)
         if stage == "build":
+            t = gh_json(repo, "issue", "view", str(ticket["num"]), "--json", "state") or {}
+            if t.get("state") == "OPEN":
+                gh(repo, "issue", "close", str(ticket["num"]), "--comment", "Landed by the factory.", check=False)
+            save_state(product, st)
+            continue
+        if stage == "ship":
+            st["releasing"] = ctx["version"]
             save_state(product, st)
             continue
         if stage == "verify" and ctx.get("rebuild"):
@@ -526,7 +925,13 @@ def cmd_run(a: argparse.Namespace) -> int:
     results: dict[str, str] = {}
     with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
         while True:
-            accept_inbox()
+            if a.dry_run:
+                for f in sorted(INBOX.glob("*.md")) if INBOX.exists() else []:
+                    if f.name.upper() != "TEMPLATE.MD":
+                        meta, _ = parse_idea(f.read_text())
+                        print(f"dry run: would set up {meta.get('repo') or '<you>/' + slugify(f.stem)} for ideas/inbox/{f.name}")
+            else:
+                accept_inbox(cfg)
             for p in products(a.slugs or None):
                 if p.name in running or p.name in results:
                     continue
@@ -548,19 +953,22 @@ def cmd_status(a: argparse.Namespace) -> int:
     rows = []
     for f in sorted(INBOX.glob("*.md")) if INBOX.exists() else []:
         if f.name.upper() != "TEMPLATE.MD":
-            rows.append((f.stem, "queued", "-", "-", "-", "waiting for bin/factory run"))
+            rows.append((f.stem, "-", "queued", "-", "-", "-", "waiting for bin/factory run"))
     for p in products():
         st = load_state(p)
-        ts = tickets(p)
-        done = sum(1 for t in ts if t["status"] == "done")
+        try:
+            ts = tickets(p)
+            count = f"{sum(1 for t in ts if not t['open'])}/{len(ts)}" if ts else "-"
+        except FactoryError:
+            count = "?"
         last = st["history"][-1] if st["history"] else {}
         note = f"{last.get('stage', '')} {last.get('result', '')} {last.get('reason', '')}".strip()
-        rows.append((p.name, st["status"], st["stage"], f"{done}/{len(ts)}" if ts else "-", str(st["runs"]), note[:70]))
+        rows.append((p.name, st["repo"], st["status"], st["stage"], count, str(st["runs"]), note[:70]))
     if not rows:
         print("no ideas yet. Queue one with: bin/factory add \"your idea\"")
         return 0
-    head = ("product", "status", "stage", "tickets", "runs", "last")
-    widths = [max(len(r[i]) for r in rows + [head]) for i in range(6)]
+    head = ("product", "repo", "status", "stage", "tickets", "runs", "last")
+    widths = [max(len(r[i]) for r in rows + [head]) for i in range(len(head))]
     for r in [head] + rows:
         print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
     return 0
@@ -596,7 +1004,7 @@ def main() -> int:
     p = sub.add_parser("add", help="queue an idea (text, or a path to a markdown file)")
     p.add_argument("idea")
     p.add_argument("--title")
-    p.add_argument("--release", choices=["local", "github"], help="how far ship may go (default local)")
+    p.add_argument("--repo", help="GitHub repository owner/name (default: <you>/<slug>; created private if missing)")
     p.set_defaults(fn=cmd_add)
     p = sub.add_parser("run", help="work every active idea until released or blocked")
     p.add_argument("slugs", nargs="*")

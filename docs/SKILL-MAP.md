@@ -8,7 +8,9 @@ What this factory took from each source, how it was bent, and what was left on t
 | --- | --- | --- |
 | **pstack** (Lauren Tan, Cursor) | Verification as the core of trust. Falsifiable done predicates, proof on the real artifact, decision logs audited later, adversaries whose findings must be proven by a run, and a set of short design principles. | Written for Cursor: model slugs, cloud agents, `.cursor/` paths, cross-vendor panels. |
 | **superpowers** (Jesse Vincent) | Process discipline that survives pressure. Fresh subagent per task, review as a gate, a capped fix loop, ledgers that survive context loss, "rulings, not stalls", excuses tables. | Hard gates that wait for a human to approve the design and the plan. |
-| **mattpocock/skills** (Matt Pocock) | The shape of the work. Specs as user stories plus decisions, tracer-bullet tickets with blocking edges and a frontier, seams for tests, a glossary, and the software-factory vocabulary (runs never wait for a human, brakes before accelerators). | Interview-driven: grilling and ticket quizzes assume the human is present. Assumes an issue tracker. |
+| **mattpocock/skills** (Matt Pocock) | The shape of the work. Specs as user stories plus decisions, tracer-bullet tickets with blocking edges and a frontier, GitHub issues with native dependencies, seams for tests, a glossary, and the software-factory vocabulary (runs never wait for a human, brakes before accelerators). | Interview-driven: grilling and ticket quizzes assume the human is present. |
+
+The repository workflow is not from a skill collection. It follows `pkhamdee/eshop-infra` (`docs/git-workflow.md`, `docs/agents/issue-tracker.md`): one issue per task, an `issue/<n>-<slug>` branch per issue, a pull request into a protected `main` that merges when its checks are green, and releases as annotated `vX.Y.Z` tags on `release/N.x`. The factory leaves out its release candidates, QA promotion, and sign-off.
 
 ## The blend in one paragraph
 
@@ -24,7 +26,7 @@ All three sources stop to ask the human at design time. This factory replaces ea
 | "Approve the design doc" hard gate | The `cold-reader` seat reads the spec as a builder. The orchestrator's gate checks the spec's structure. |
 | "Does the ticket breakdown look right?" quiz | `slice-tickets` self-check, and a gate that validates status lines, blocking edges, and acceptance criteria. |
 | "Should I continue?" between tasks | One headless run per ticket. The orchestrator continues. |
-| Human review before merge | `reviewer` seat per ticket, `check.sh` run by the orchestrator, then `verify-product` and `interrogate` on the whole. |
+| Human review before merge | `reviewer` seat per ticket, `check.sh` run by the orchestrator, the pull request's CI, then `verify-product` and `interrogate` on the whole. The orchestrator merges. |
 | Human reads the result | `RELEASE.md` Attention section, built from the decision log and checked by a cold reader. |
 
 The human's judgment moves to two places: the idea file before the run, and the release note after it.
@@ -37,10 +39,10 @@ The human's judgment moves to two places: the idea file before the run, and the 
 | --- | --- | --- |
 | `frame-idea` | superpowers `brainstorming`; mattpocock `grilling`; pstack `figure-it-out` | The interview is run against the idea, not the human. Adds the falsifiable Done predicates the verify stage checks. |
 | `write-spec` | mattpocock `to-spec`, `domain-modeling`; pstack `architect`; superpowers builder check and `writing-plans` | Spec goes to a file instead of an issue tracker. Adds Global constraints, Review focus, and a Verification map from predicates to proof. |
-| `slice-tickets` | mattpocock `to-tickets`; superpowers `writing-plans`; pstack `figure-it-out` | Tickets are files with two machine-read lines. Ticket 01 must deliver `check.sh` and `VERIFY.md` before any feature. |
-| `build-ticket` | superpowers `subagent-driven-development`, `verification-before-completion`; mattpocock `implement-spec`, `tdd` | The run itself is the fresh implementer, so only the reviewer is a subagent. Fix loop capped at 3 rounds. No parallel implementers and no worktrees inside one product. |
-| `verify-product` | pstack `figure-it-out`, `create-verification-skill`, `interrogate`; superpowers `verification-before-completion` | Verifies from a clean clone using the README only. Failures become tickets, which sends the product back to build. |
-| `ship-release` | superpowers `finishing-a-development-branch`; pstack `show-me-your-work`, `technical-writing` | Publishing is limited by the idea's `release:` line and enforced by a hook. |
+| `slice-tickets` | mattpocock `to-tickets` and its GitHub issue-tracker doc; superpowers `writing-plans`; pstack `figure-it-out` | Tickets are GitHub issues: sub-issues of one spec issue, with native blocked-by edges and labels the gate reads. The first ticket must deliver `check.sh`, the CI workflow, and `VERIFY.md` before any feature. |
+| `build-ticket` | superpowers `subagent-driven-development`, `verification-before-completion`; mattpocock `implement-spec`, `tdd` | The run itself is the fresh implementer, so only the reviewer is a subagent. Fix loop capped at 3 rounds. Works on the issue's branch; the orchestrator lands it by pull request. No parallel implementers inside one product. |
+| `verify-product` | pstack `figure-it-out`, `create-verification-skill`, `interrogate`; superpowers `verification-before-completion` | Verifies a fresh clone of `main` from GitHub using the README only. Failures become ticket issues, which sends the product back to build. |
+| `ship-release` | superpowers `finishing-a-development-branch`; pstack `show-me-your-work`, `technical-writing`; eshop-infra's tag-based release workflow | Prepares the release on a branch. The orchestrator merges it, cuts `release/N.x`, tags, and publishes the GitHub Release. Deploys and package publishes stay with the human. |
 | `retro` | pstack `reflect`, `correct`; mattpocock `retro` | Writes proposals to `learnings/`. Never edits a skill. |
 
 ### Discipline skills

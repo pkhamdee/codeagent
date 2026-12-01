@@ -24,3 +24,15 @@ max_budget_usd = 0
 
 # Ideas worked in parallel. Each idea has its own repo, so they never collide.
 jobs = 2
+
+# GitHub. Each idea is worked in its own repository, cloned under work_dir.
+# The clone holds the orchestrator's state (state.json, logs), which is not committed.
+work_dir = "~/repos/factory-work"
+# Owner for new repos when an idea has no `repo:` line. Empty uses your gh login.
+github_owner = ""
+# New repos are created private. Existing repos keep their visibility.
+private = true
+# How the orchestrator merges a ticket's pull request once CI is green: squash, merge, or rebase.
+merge_method = "squash"
+# How long to wait for a pull request's CI checks before the gate fails.
+ci_timeout_min = 30
