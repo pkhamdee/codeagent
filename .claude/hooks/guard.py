@@ -4,8 +4,11 @@
 Factory agents (the stage runner and the seats it starts) are confined: they write only in a
 product clone, learnings/, or a temp dir, and everything that moves code or changes what runs
 (push, pull requests, tags, releases, repo settings, the cluster, image pushes, the conductor's
-scripts) is refused. They are recognised by the `agent_type` Claude Code puts in a subagent's
-hook input.
+scripts) is refused. So is anything that could pass for the human's approval (commenting on or
+reviewing a pull request), any repository that is not a factory product, any handling of
+tokens, and any write to the factory's own files. They are recognised by the `agent_type`
+Claude Code puts in a subagent's hook input, and they may start only the factory's seats, so a
+nested agent of another type cannot slip out of these rules.
 
 The main session (the human, or the conductor following the factory skill) is not confined,
 except that changes to a product clone or the fleet repo must go through the factory's scripts,
@@ -25,6 +28,7 @@ except Exception:
     sys.exit(0)
 
 FACTORY_AGENTS = {"stage-runner", "reviewer", "cold-reader", "adversary", "security-architect"}
+SEATS = {"reviewer", "cold-reader", "adversary"}
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2]).resolve()
 
 
@@ -59,6 +63,29 @@ def inside(path: Path, parent: Path) -> bool:
     except ValueError:
         return False
 
+
+def product_repos() -> set:
+    """owner/name of every product clone under the work dir (not the fleet)."""
+    out = set()
+    try:
+        for d in WORK.iterdir():
+            cfgf = d / ".git" / "config"
+            if d.name == "_fleet" or not cfgf.exists():
+                continue
+            m = re.search(r"url\s*=\s*\S*github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?\s*$", cfgf.read_text(), re.M)
+            if m:
+                out.add(m.group(1).lower())
+    except OSError:
+        pass
+    return out
+
+
+if tool in ("Agent", "Task"):
+    want = inp.get("subagent_type") or "general-purpose"
+    if confined and want not in SEATS:
+        deny(f"a factory agent may start only the seats {sorted(SEATS)}, not '{want}'. "
+             "Do the work yourself, or hand back to the conductor.")
+    sys.exit(0)
 
 if tool in ("Edit", "Write", "NotebookEdit"):
     if not confined:
@@ -104,6 +131,11 @@ if confined:
                  "the conductor lands, releases, and promotes.")
     rules = [
         (GITPUSH, "git push"),
+        (r"\bgh\s+pr\s+(comment|review)\b", "commenting on or reviewing a pull request (that is how the human answers a checkpoint)"),
+        (r"\b(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)\b|\bgh\s+auth\b|\benv\s+-[iu]\b|\bsecurity\s+find-|bot-token|\.config/gh\b|\bgit\s+credential\b",
+         "handling GitHub tokens or credentials"),
+        (r"(>>?|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btruncate\b|\bdd\b)[^;&|]*(\.claude/|factory\.toml|\.factory/ledger|\.factory/lock)",
+         "writing the factory's own files (skills, hooks, settings, ledger)"),
         (r"\bgit\s+tag\b(?!\s+(-l|--list|--points-at|--contains)\b)", "creating or moving a tag"),
         (r"\bgit\s+remote\s+(add|remove|rm|set-url|rename)\b", "changing remotes"),
         (r"\bgh\s+pr\s+(create|merge|close|reopen|ready|edit|review)\b", "opening, editing, or merging a pull request"),
@@ -121,6 +153,16 @@ if confined:
     for pat, what in rules:
         if re.search(pat, cmd, re.I):
             deny(f"{what} is not a factory agent's job. Commit on your branch and hand back to the conductor.")
+    # GitHub: only the factory's product repositories, always named with -R.
+    if re.search(r"\bgh\s+(issue|pr|run|api|release|repo|search|label|workflow)\b", cmd):
+        allowed = product_repos()
+        named = [next(g for g in m.groups() if g).lower() for m in re.finditer(
+            r"(?:-R|--repo)[\s=]+[\"']?([\w.-]+/[\w.-]+)|\brepos/([\w.-]+/[\w.-]+)|\bgh\s+repo\s+(?:clone|view)\s+[\"']?([\w.-]+/[\w.-]+)", cmd)]
+        if not named:
+            deny("name the product repository on every gh command: -R <owner/repo>.")
+        for r in named:
+            if r not in allowed:
+                deny(f"a factory agent works only on factory products ({', '.join(sorted(allowed)) or 'none'}). Refused: {r}")
     sys.exit(0)
 
 # Main session: changes that reach GitHub or the cluster for a product or the fleet go through
@@ -129,10 +171,12 @@ if re.search(RUNS, cmd):
     sys.exit(0)
 touches_factory = str(WORK) in cmd or str(WORK).replace(str(Path.home()), "~") in cmd \
     or inside(Path(call.get("cwd") or os.getcwd()).resolve(), WORK)
+if re.search(r"\bgh\s+pr\s+merge\b|\bgh\s+api\b[^;&|]*/pulls/\d+/merge\b", cmd):
+    deny("merging a pull request here goes through land.sh (it waits for CI and never merges a checkpoint). "
+         "A checkpoint pull request is merged by the human, on GitHub.")
 if touches_factory:
     rules = [
         (GITPUSH, "git push", "land.sh / release.sh"),
-        (r"\bgh\s+pr\s+merge\b", "merging a pull request", "land.sh"),
         (r"\bgh\s+release\s+create\b", "creating a release", "release.sh final"),
         (r"\bgit\s+tag\s+-a\b", "tagging", "release.sh"),
     ]

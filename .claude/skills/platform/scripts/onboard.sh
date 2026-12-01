@@ -7,6 +7,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../../factory/scripts/lib.sh"
 
+as_owner   # a deploy key needs the owner
 clone=${1:?usage: onboard.sh <clone>}
 repo=$(repo_of "$clone"); slug=$(basename "$clone"); fc="$(work_dir)/_fleet"
 [ -d "$fc/.git" ] || die "no fleet clone at $fc. Run platform/scripts/bootstrap.sh first."

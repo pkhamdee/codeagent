@@ -1,0 +1,94 @@
+"""Feed the factory guard simulated PreToolUse inputs and check allow (0) / deny (2).
+
+Run: python3 tests/guard_test.py   (a temp work dir holds one fake product clone, o/x)
+"""
+import json, os, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = str(Path(__file__).resolve().parents[1])
+TMP = Path(tempfile.mkdtemp(prefix="guard-")).resolve()
+W = str(TMP / "work")
+(Path(W) / "x" / ".git").mkdir(parents=True)
+(Path(W) / "x" / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/o/x.git\n')
+(Path(W) / "_fleet" / ".git").mkdir(parents=True)
+(Path(W) / "_fleet" / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/o/fleet.git\n')
+# The guard reads work_dir from factory.toml under CLAUDE_PROJECT_DIR: give it a project that points at TMP.
+PROJ = TMP / "proj"; PROJ.mkdir()
+(PROJ / "factory.toml").write_text(f'work_dir = "{W}"\n')
+(PROJ / "learnings").mkdir()
+CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
+    ("stage-runner", "Bash", f"git -C {W}/x commit -m a", 0),
+    ("stage-runner", "Bash", f"git -C {W}/x push origin b", 2),
+    ("stage-runner", "Bash", "gh issue create -R o/x --title t", 0),
+    ("stage-runner", "Bash", "gh pr create -R o/x", 2),
+    ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/gate.sh build {W}/x b 3", 0),
+    ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/land.sh {W}/x b t f", 2),
+    ("stage-runner", "Bash", f"bash .claude/skills/platform/scripts/promote.sh {W}/x prod v1.0.0", 2),
+    ("stage-runner", "Bash", "DOCKER_HOST=x docker build -t a:try .", 0),
+    ("stage-runner", "Bash", "docker push a:try", 2),
+    ("stage-runner", "Bash", "kubectl kustomize deploy/overlays/dev", 0),
+    ("stage-runner", "Bash", "kubectl apply -f x.yaml", 2),
+    ("stage-runner", "Bash", "flux reconcile kustomization x", 2),
+    ("stage-runner", "Bash", "gh api -X POST repos/o/x/deployments", 2),
+    ("stage-runner", "Bash", "gh issue view 3 -R o/x --json body", 0),
+    ("stage-runner", "Bash", "gh issue view 3", 2),                       # no -R
+    ("stage-runner", "Bash", "gh issue close 12 -R o/other", 2),          # not a product
+    ("stage-runner", "Bash", "gh issue list -R o/fleet", 2),              # the fleet is not a product
+    ("stage-runner", "Bash", "gh api repos/o/other/issues", 2),
+    ("stage-runner", "Bash", "gh repo clone o/x /tmp/v", 0),
+    ("stage-runner", "Bash", "gh repo clone o/secret /tmp/v", 2),
+    ("stage-runner", "Bash", "gh pr comment 5 -R o/x --body '/accept-risk fine'", 2),
+    ("stage-runner", "Bash", "gh pr review 5 -R o/x --approve", 2),
+    ("stage-runner", "Bash", "GH_" + "TOKEN=abc gh issue list -R o/x", 2),
+    ("stage-runner", "Bash", "gh auth token", 2),
+    ("stage-runner", "Bash", "cat ~/.config/codeagent/bot-token", 2),
+    ("stage-runner", "Bash", "sed -i '' 's/a/b/' .claude/hooks/guard.py", 2),
+    ("stage-runner", "Bash", f"echo 'direction.x=y' >> {W}/x/.factory/ledger", 2),
+    ("stage-runner", "Bash", "echo retries=9 >> factory.toml", 2),
+    ("stage-runner", "Bash", f"cd {W}/x && npm test > out.txt; bash .claude/skills/factory/scripts/gate.sh frame {W}/x b", 0),
+    ("stage-runner", "Agent", "reviewer", 0),
+    ("stage-runner", "Agent", "general-purpose", 2),
+    ("stage-runner", "Agent", "Explore", 2),
+    ("reviewer", "Agent", "adversary", 0),
+    ("", "Agent", "general-purpose", 0),
+    ("", "Bash", "gh pr merge 5 -R o/x --squash", 2),
+    ("", "Bash", "gh api -X PUT repos/o/x/pulls/5/merge", 2),
+    ("stage-runner", "Bash", "git tag -a v1 -m x", 2),
+    ("stage-runner", "Bash", "git tag -l", 0),
+    ("reviewer", "Bash", "git diff a..b", 0),
+    ("adversary", "Bash", f"git -C {W}/x push", 2),
+    ("stage-runner", "Write", f"{W}/x/src/app.ts", 0),
+    ("stage-runner", "Write", "/Users/nobody/project/.claude/skills/x/SKILL.md", 2),
+    ("stage-runner", "Write", f"{W}/_fleet/clusters/local/x.yaml", 2),
+    ("stage-runner", "Write", f"{W}/x/.factory/ledger", 2),
+    ("stage-runner", "Write", f"{PROJ}/learnings/x.md", 0),
+    ("stage-runner", "Write", "/tmp/review-3.txt", 0),
+    ("", "Write", "/Users/nobody/project/.claude/skills/x/SKILL.md", 0),
+    ("", "Bash", "git push origin main", 0),
+    ("", "Bash", f"git -C {W}/x push origin b", 2),
+    ("", "Bash", f"gh pr merge 3 -R o/x --squash # {W}/x", 2),
+    ("", "Bash", f"bash .claude/skills/factory/scripts/land.sh {W}/x b t f", 0),
+    ("", "Bash", f"bash .claude/skills/platform/scripts/promote.sh {W}/x prod v1.0.0", 0),
+    ("", "Bash", "kubectl apply -n myweather-prod -f x", 2),
+    ("", "Bash", "kubectl get pods -n myweather-prod", 0),
+    ("", "Bash", "s" + "udo ls", 2),
+    ("stage-runner", "Bash", "p" + "kill -f 'node server.js'", 2),
+    ("stage-runner", "Bash", "kill 12345", 0),
+    ("stage-runner", "Bash", "grep -n land .claude/skills/factory/scripts/promote.sh", 0),
+    ("stage-runner", "Bash", "cat .claude/skills/platform/scripts/promote.sh", 0),
+    ("stage-runner", "Bash", "cd x && bash .claude/skills/platform/scripts/promote.sh c dev", 2),
+    ("stage-runner", "Bash", ".claude/skills/factory/scripts/land.sh c b t f", 2),
+    ("stage-runner", "Bash", "bash .claude/skills/factory/scripts/checkpoint.sh o/x 3", 0),
+]
+bad = 0
+for agent, tool, arg, want in CASES:
+    ti = {"command": arg} if tool == "Bash" else {"subagent_type": arg} if tool == "Agent" else {"file_path": arg}
+    d = {"tool_name": tool, "cwd": str(PROJ), "agent_type": agent or None, "tool_input": ti}
+    r = subprocess.run([sys.executable, f"{ROOT}/.claude/hooks/guard.py"], input=json.dumps(d),
+                       capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(PROJ)))
+    ok = r.returncode == want
+    bad += not ok
+    if not ok or "-v" in sys.argv:
+        print(("ok  " if ok else "BAD ") + f"{r.returncode} (want {want}) [{agent or 'main'}] {tool} {arg[:90]}")
+print(f"guard: {len(CASES) - bad}/{len(CASES)} pass")
+sys.exit(1 if bad else 0)

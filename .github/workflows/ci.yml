@@ -1,0 +1,22 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    # macOS: the scripts target the factory's host (bash 3.2, BSD sed).
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Syntax
+        run: for f in .claude/skills/*/scripts/*.sh tests/run.sh; do bash -n "$f"; done
+      - name: ShellCheck (errors)
+        run: brew install shellcheck >/dev/null && shellcheck -S error .claude/skills/*/scripts/*.sh tests/run.sh
+      - name: Guard
+        run: python3 tests/guard_test.py
+      - name: Scripts
+        run: bash tests/run.sh

@@ -14,21 +14,29 @@ fail() { echo "GATE FAILED ($stage): $*"; exit 1; }
 need_sections() {
   local f=$1; shift; local h missing=""
   [ -f "$f" ] || fail "$(basename "$f") does not exist"
-  for h in "$@"; do grep -qiE "^#+[[:space:]]*$h" "$f" || missing="$missing, $h"; done
+  for h in "$@"; do grep -qiE "^#+[[:space:]]*$h[[:space:]]*\$" "$f" || missing="$missing, $h"; done
   [ -z "$missing" ] || fail "$(basename "$f") is missing section(s): ${missing#, }"
 }
 # section <file> <heading>: the body under a heading, up to the next heading.
 section() { awk -v h="$2" 'tolower($0) ~ "^#+[ \t]*" tolower(h) {on=1; next} /^#/ {on=0} on' "$1"; }
+# changed <path>: the stage rewrote this file on its branch. A stale file from an earlier idea
+# or an earlier cycle must not pass for this run's work.
+changed() {
+  [ -n "$(git -C "$clone" log -1 --format=%H "origin/${base:-$(default_branch "$clone")}..HEAD" -- "$1")" ] \
+    || fail "$1 was not written on this branch (an older copy does not count)"
+}
 committed() {
   local cur; cur=$(git -C "$clone" branch --show-current)
   [ "$cur" = "$branch" ] || fail "the run left the repo on branch '$cur', not '$branch'. Commit on the branch you were given."
   [ -z "$(dirty "$clone")" ] || fail "uncommitted changes: $(dirty "$clone" | head -10 | tr '\n' ' ')"
 }
+# check.sh is written by an agent: run it without the factory's credentials, and with a deadline.
 check_green() {
   [ -f "$fd/check.sh" ] || fail ".factory/check.sh does not exist (the walking skeleton must create it)"
-  local out
-  out=$(cd "$clone" && bash .factory/check.sh 2>&1) \
-    || fail ".factory/check.sh exited non-zero. Last lines:
+  local out rc mins; mins=$(cfg check_timeout_min 20)
+  out=$(scrubbed "$clone" perl -e 'alarm shift; exec @ARGV' "$((mins * 60))" bash .factory/check.sh 2>&1); rc=$?
+  [ $rc -eq 142 ] && fail ".factory/check.sh did not finish in $mins minutes"
+  [ $rc -eq 0 ] || fail ".factory/check.sh exited $rc. Last lines:
 $(echo "$out" | tail -40)"
 }
 tickets_json() {
@@ -44,17 +52,17 @@ frame)
   need_sections "$fd/brief.md" "Why" "Goals" "Non-goals" "Done means" "Assumptions" "Release target"
   section "$fd/brief.md" "Done means" | grep -qE '^- \[ \]' \
     || fail "brief.md 'Done means' needs at least one '- [ ]' predicate a command or a user action can pass or fail"
-  committed ;;
+  committed; changed .factory/brief.md ;;
 spec)
   need_sections "$fd/spec.md" "Problem" "Solution" "User stories" "Implementation decisions" "Testing decisions" "Out of scope"
   [ -f "$fd/spec-review.md" ] || fail "spec-review.md does not exist (the cold-reader check was not recorded)"
   [ -f "$clone/GLOSSARY.md" ] || fail "GLOSSARY.md does not exist at the product root"
-  committed ;;
+  committed; changed .factory/spec.md; changed .factory/spec-review.md ;;
 security)
   need_sections "$fd/security-review.md" "Threat model" "Attack surface" "Findings" "Mandatory controls"
   grep -qE '^Verdict:[[:space:]]*(CLEAR|CRITICAL)[[:space:]]*$' "$fd/security-review.md" \
     || fail "security-review.md needs a line 'Verdict: CLEAR' or 'Verdict: CRITICAL'"
-  committed ;;
+  committed; changed .factory/security-review.md ;;
 tickets)
   spec=$(open_spec); [ -n "$spec" ] || fail "no open issue labelled factory:spec"
   made="$fd/out/tickets.txt"
@@ -89,14 +97,24 @@ build)
   state=$(gh issue view "$ticket" -R "$repo" --json state,body --jq '.state')
   [ "$state" = OPEN ] || fail "issue #$ticket is not open"
   [ "$(ahead "$clone" "$branch" "$base")" != 0 ] || fail "branch $branch has no commits that are not on ${base:-main}"
-  unticked=$(gh issue view "$ticket" -R "$repo" --json body --jq '.body' | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -iE 'ruling' | head -3)
-  [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria with no ruling beside them: $unticked"
-  committed; check_green ;;
+  unticked=$(gh issue view "$ticket" -R "$repo" --json body --jq '.body' | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -E '\(ruling: [^)]{10,}\)' | head -3)
+  [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria. Tick each, or end it with '(ruling: <why it stands unmet>)': $unticked"
+  committed
+  # The review is on record, for exactly the code being landed.
+  rv="$fd/reviews/issue-$ticket.md"
+  [ -f "$rv" ] || fail ".factory/reviews/issue-$ticket.md does not exist: save the reviewer's final report there"
+  grep -qE '^Verdict:[[:space:]]*(APPROVED|RULED)[[:space:]]*$' "$rv" \
+    || fail "the review record needs a line 'Verdict: APPROVED', or 'Verdict: RULED' when rulings closed the open findings after the last round"
+  rsha=$(sed -nE 's/^Reviewed:[[:space:]]*([0-9a-f]{7,40})[[:space:]]*$/\1/p' "$rv" | head -1)
+  [ -n "$rsha" ] && git -C "$clone" merge-base --is-ancestor "$rsha" HEAD 2>/dev/null \
+    || fail "the review record needs a line 'Reviewed: <sha>' naming a commit on this branch (the last one the reviewer saw)"
+  after=$(git -C "$clone" diff --name-only "$rsha" HEAD | grep -v '^\.factory/' | head -5)
+  [ -z "$after" ] || fail "code changed after the review ($rsha): $(echo $after). Get the change reviewed, then record the new sha."
+  check_green ;;
 verify)
   f="$fd/verify-report.md"
   [ -f "$f" ] || fail "verify-report.md does not exist"
-  [ -n "$(git -C "$clone" log -1 --format=%H "origin/${base:-$(default_branch "$clone")}..HEAD" -- .factory/verify-report.md)" ] \
-    || fail "verify-report.md was not rewritten on this branch"
+  changed .factory/verify-report.md
   verdict=$(sed -nE 's/^Verdict:[[:space:]]*(VERIFIED|NOT VERIFIED|INCONCLUSIVE)[[:space:]]*$/\1/p' "$f" | head -1)
   [ -n "$verdict" ] || fail "verify-report.md needs a line 'Verdict: VERIFIED', 'Verdict: NOT VERIFIED' or 'Verdict: INCONCLUSIVE'"
   committed
@@ -134,7 +152,7 @@ ship)
   grep -qiE '^## Attention' "$fd/RELEASE.md" || fail "RELEASE.md has no '## Attention' section"
   git -C "$clone" fetch -q --tags origin
   git -C "$clone" rev-parse -q --verify "refs/tags/v$version" >/dev/null && fail "tag v$version already exists. Pick the next version."
-  committed; check_green
+  committed; changed .factory/RELEASE.md; check_green
   echo "VERSION $version" ;;
 *) die "unknown stage: $stage" ;;
 esac

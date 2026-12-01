@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""A fake gh for the factory's tests. Repos are bare git repos under $FAKE/remotes, and pull
+requests, issues, comments, deployments and releases are JSON in $FAKE/db.json. It answers only
+what the scripts call, and applies --jq with the real jq. $FAKE_USER is who is "logged in"."""
+import json, os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+FAKE = Path(os.environ["FAKE"])
+DB = FAKE / "db.json"
+db = json.loads(DB.read_text()) if DB.exists() else {}
+for k in ("prs", "issues", "comments", "review_comments", "deployments", "releases"):
+    db.setdefault(k, [])
+a = sys.argv[1:]
+ME = os.environ.get("FAKE_USER", "tester")
+
+
+def opt(name, default=None):
+    return a[a.index(name) + 1] if name in a else default
+
+
+repo = opt("-R") or opt("--repo") or ""
+
+
+def out(obj):
+    jq = opt("--jq")
+    if jq is None:
+        print(obj if isinstance(obj, str) else json.dumps(obj))
+        return
+    r = subprocess.run(["jq", "-r", jq], input=json.dumps(obj), capture_output=True, text=True)
+    sys.stdout.write(r.stdout)
+    if r.returncode:
+        sys.stderr.write(r.stderr); sys.exit(1)
+
+
+def git(*args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+
+def bare(r):
+    return FAKE / "remotes" / (r + ".git")
+
+
+def pr(n):
+    return next(p for p in db["prs"] if p["number"] == int(n) and p["repo"] == repo)
+
+
+def nextnum():
+    return 1 + max([x["number"] for x in db["prs"] + db["issues"] if x["repo"] == repo] + [0])
+
+
+try:
+    if a[:2] == ["api", "user"]:
+        out({"login": ME})
+    elif a[:1] == ["api"]:
+        path = a[1]
+        m = re.match(r"repos/([^/]+/[^/]+)/issues/(\d+)/comments", path)
+        if m:
+            out([c for c in db["comments"] if c["repo"] == m.group(1) and c["pr"] == int(m.group(2))]); sys.exit(0)
+        m = re.match(r"repos/([^/]+/[^/]+)/pulls/(\d+)/comments", path)
+        if m:
+            out([c for c in db["review_comments"] if c["repo"] == m.group(1) and c["pr"] == int(m.group(2))]); sys.exit(0)
+        m = re.match(r"repos/([^/]+/[^/]+)/deployments\?environment=(\w+)&sha=(\w+)", path)
+        if m:
+            out([d for d in reversed(db["deployments"]) if (d["repo"], d["environment"], d["sha"]) == m.groups()]); sys.exit(0)
+        m = re.match(r"repos/([^/]+/[^/]+)/deployments/(\d+)/statuses", path)
+        if m:
+            out([{"state": d["state"]} for d in db["deployments"] if d["id"] == int(m.group(2))]); sys.exit(0)
+        if "rulesets" in path:
+            out([]); sys.exit(0)
+        sys.stderr.write(f"fake gh: unhandled api {path}\n"); sys.exit(3)
+    elif a[:2] == ["label", "create"]:
+        pass
+    elif a[:2] == ["pr", "list"]:
+        out([{"number": p["number"]} for p in db["prs"] if p["repo"] == repo and p["head"] == opt("--head") and p["state"] == "OPEN"])
+    elif a[:2] == ["pr", "create"]:
+        n = nextnum()
+        db["prs"].append({"repo": repo, "number": n, "head": opt("--head"), "base": opt("--base"), "title": opt("--title"),
+                          "body": Path(opt("--body-file")).read_text(), "state": "OPEN", "labels": [], "mergedBy": None})
+        print(f"https://github.com/{repo}/pull/{n}")
+    elif a[:2] == ["pr", "edit"]:
+        p = pr(a[2])
+        if opt("--add-label") and opt("--add-label") not in p["labels"]:
+            p["labels"].append(opt("--add-label"))
+    elif a[:2] == ["pr", "view"]:
+        p = pr(a[2])
+        out({"state": p["state"], "labels": [{"name": l} for l in p["labels"]],
+             "mergedBy": {"login": p["mergedBy"]} if p["mergedBy"] else None,
+             "statusCheckRollup": json.loads(os.environ.get("FAKE_CHECKS", "[]"))})
+    elif a[:2] == ["pr", "merge"]:
+        p = pr(a[2])
+        with tempfile.TemporaryDirectory() as t:
+            git("clone", "-q", str(bare(repo)), t)
+            git("checkout", "-q", p["base"], cwd=t)
+            ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+            if "--rebase" in a:
+                picks = git("rev-list", "--reverse", f"origin/{p['base']}..origin/{p['head']}", cwd=t).split()
+                for c in picks:
+                    git(*ident, "cherry-pick", c, cwd=t)
+            else:
+                git("merge", "-q", "--squash", f"origin/{p['head']}", cwd=t)
+                git(*ident, "commit", "-q", "-m", f"{p['title']} (#{p['number']})", cwd=t)
+            git("push", "-q", "origin", p["base"], cwd=t)
+            git("push", "-q", "origin", "--delete", p["head"], cwd=t)
+        p["state"] = "MERGED"; p["mergedBy"] = ME
+        for n in re.findall(r"^Closes #(\d+)", p["body"] or "", re.M):
+            for i in db["issues"]:
+                if i["repo"] == repo and i["number"] == int(n):
+                    i["state"] = "CLOSED"
+    elif a[:2] == ["issue", "list"]:
+        label = opt("--label")
+        rows = [i for i in db["issues"] if i["repo"] == repo and label in [l["name"] for l in i["labels"]]]
+        if opt("--state") == "open":
+            rows = [i for i in rows if i["state"] == "OPEN"]
+        for i in rows:
+            i["blockedBy"] = {"nodes": [{"number": d, "state": next(x["state"] for x in db["issues"] if x["number"] == d)} for d in i.get("deps", [])]}
+        out(rows)
+    elif a[:2] == ["issue", "view"]:
+        out(next(i for i in db["issues"] if i["repo"] == repo and i["number"] == int(a[2])))
+    elif a[:2] == ["release", "view"]:
+        if not any(r["tag"] == a[2] and r["repo"] == repo for r in db["releases"]):
+            sys.exit(1)
+        out({"body": ""})
+    elif a[:2] == ["release", "create"]:
+        db["releases"].append({"repo": repo, "tag": a[2], "title": opt("--title"), "prerelease": "--prerelease" in a})
+    elif a[:2] == ["release", "edit"]:
+        for r in db["releases"]:
+            if r["tag"] == a[2] and r["repo"] == repo:
+                r["prerelease"] = "--prerelease=false" not in a
+    else:
+        sys.stderr.write(f"fake gh: unhandled {a}\n"); sys.exit(3)
+finally:
+    DB.write_text(json.dumps(db, indent=1))

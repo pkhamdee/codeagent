@@ -7,6 +7,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 idea=${1:?usage: provision.sh <idea.md>}
+as_owner   # creating a repository, its labels and its rulesets needs the owner
 DOCKER_HOST=$(cfg docker_host "") docker info >/dev/null 2>&1 \
   || die "Docker is not reachable at $(cfg docker_host unset) (factory.toml docker_host). Start Rancher Desktop, then run again."
 [ -f "$idea" ] || die "no idea file at $idea"
@@ -39,16 +40,6 @@ gitignore() {
     grep -qxF "$l" "$clone/.gitignore" || echo "$l" >> "$clone/.gitignore"
   done
 }
-protect() {
-  gh api "repos/$repo/rulesets" --jq '.[].name' 2>/dev/null | grep -qx "Protect main" && return 0
-  gh api -X POST "repos/$repo/rulesets" --input - >/dev/null 2>&1 <<'JSON' || info "warning: could not protect main on $repo (GitHub Free does not enforce rulesets on private repos). Every change still lands by pull request."
-{"name":"Protect main","target":"branch","enforcement":"active",
- "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
- "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
-  {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,
-   "require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":false}}]}
-JSON
-}
 
 mode=feature
 if gh repo view "$repo" --json name >/dev/null 2>&1; then
@@ -59,18 +50,19 @@ else
   git -C "$clone" init -q -b main
   cp "$idea" "$clone/.factory/idea.md"
   gitignore
+  have_bot && codeowners "$clone" "${repo%%/*}" /.factory/brief.md /.factory/spec.md /.factory/security-review.md
   commit_all "$clone" "factory: accept idea"
   vis=--private; [ "$(cfg private true)" = false ] && vis=--public
   gh repo create "$repo" $vis --source "$clone" --remote origin --push --description "$title" >/dev/null
   gh repo edit "$repo" --delete-branch-on-merge --enable-squash-merge >/dev/null 2>&1 || true
   git -C "$clone" remote set-head origin main >/dev/null 2>&1 || true
-  labels; protect
+  labels; protect_repo "$repo"; invite_bot "$repo"
   ledger "$clone" set mode new
   echo "$clone"; echo "$mode"; exit 0
 fi
 
 # An existing repository: the idea arrives through a pull request like any other change.
-labels
+labels; invite_bot "$repo"
 mkdir -p "$clone/.factory"
 git -C "$clone" fetch -q origin
 main=$(default_branch "$clone")

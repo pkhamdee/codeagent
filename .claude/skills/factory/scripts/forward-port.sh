@@ -32,7 +32,8 @@ if git -C "$clone" rev-parse -q --verify "refs/heads/$br" >/dev/null; then
 else
   git -C "$clone" checkout -q -B "$br" "origin/$main"; against="origin/$main"
 fi
-todo=$(git -C "$clone" cherry "$against" "origin/$rb" | sed -n 's/^+ //p')
+todo=$(git -C "$clone" cherry "$against" "origin/$rb" | sed -n 's/^+ //p' | while read -r c; do
+  git -C "$clone" log "$against" --format=%b --grep "cherry picked from commit $c" -1 | grep -q . || echo "$c"; done)
 for c in $todo; do
   # Merge commits on the release branch (main brought in for a candidate) carry nothing new.
   [ "$(git -C "$clone" rev-list --parents -n1 "$c" | wc -w)" -gt 2 ] && continue

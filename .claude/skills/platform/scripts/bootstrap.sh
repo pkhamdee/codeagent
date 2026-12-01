@@ -6,6 +6,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../../factory/scripts/lib.sh"
 
+as_owner   # installing Flux and protecting the fleet repo needs the owner
 ctx=$(cfg kube_context rancher-desktop); fleet="$(owner)/$(cfg fleet_repo factory-fleet)"
 [ "$(kubectl config current-context)" = "$ctx" ] || die "kubectl context is $(kubectl config current-context), expected $ctx"
 command -v flux >/dev/null || die "the flux CLI is missing (brew install fluxcd/tap/flux)"
@@ -21,16 +22,8 @@ else
     --branch=main --path=clusters/local --personal --private=true >&2
 fi
 
-# Promotions land by pull request: protect the fleet's main like a product's.
-if ! gh api "repos/$fleet/rulesets" --jq '.[].name' 2>/dev/null | grep -qx "Protect main"; then
-  gh api -X POST "repos/$fleet/rulesets" --input - >/dev/null 2>&1 <<'JSON' || info "warning: could not protect main on the fleet repo"
-{"name":"Protect main","target":"branch","enforcement":"active",
- "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
- "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
-  {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,
-   "require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":false}}]}
-JSON
-fi
+# Promotions land by pull request: protect the fleet's main like a product's, and let the bot in.
+protect_repo "$fleet"; invite_bot "$fleet"
 gh repo edit "$fleet" --delete-branch-on-merge --enable-squash-merge >/dev/null 2>&1 || true
 
 # A local clone of the fleet repo for promotion PRs.

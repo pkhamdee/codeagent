@@ -56,11 +56,11 @@ Never edit the product yourself to get a gate through, and never weaken a gate. 
 | Stage | Skill | Branch | Gate (`gate.sh <stage>`) | PR title |
 |---|---|---|---|---|
 | research (feature mode) | `research-codebase` | `factory/frame` | (part of frame) | — |
-| frame | `frame-idea` | `factory/frame` | brief.md sections; `- [ ]` Done predicates; committed | `⏸ Checkpoint 1: brief` |
+| frame | `frame-idea` | `factory/frame` | brief.md written on this branch with its sections; `- [ ]` Done predicates; committed | `⏸ Checkpoint 1: brief` |
 | spec | `write-spec` | `factory/spec` | spec.md sections; spec-review.md; GLOSSARY.md; committed | `⏸ Checkpoint 2: spec` |
 | security | seat `security-architect` | `factory/security` | security-review.md sections and `Verdict:` line; committed | `⏸ Checkpoint 3: security review` |
 | tickets | `slice-tickets` | `factory/tickets` | open spec issue; every issue in `.factory/out/tickets.txt` exists and is labelled, parented, with criteria and earlier-only blockers | `tickets: <N> issues under #<spec>` |
-| build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked, committed, check.sh green | the issue title; body starts `Closes #<n>` |
+| build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no product change after that sha, committed, check.sh green | the issue title; body starts `Closes #<n>` |
 | verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets | `verify: <verdict> (cycle <c>)` |
 | deploy | `deploy-pipeline` | `factory/deploy` | Dockerfile, deploy/base, overlays dev/qa/prod with the right namespace and `imagePullPolicy: Never`, smoke.sh, runbook with Rollback; check.sh green | `deploy: image, manifests, smoke test` |
 | ship | `ship-release` | `factory/ship` | RELEASE.md names a new version and has Attention; CHANGELOG entry; check.sh green | `ship: v<X.Y.Z>` |
@@ -73,19 +73,22 @@ The human approves on GitHub, not in this chat. A checkpoint PR is opened with `
 ```markdown
 ---
 **This is checkpoint <n> of 4. Nothing moves until you act on this pull request.**
-- **Approve:** merge this pull request.
+- **Approve:** merge this pull request (with a factory bot set up: click Approve, then merge).
 - **Revise:** comment `/revise <your notes>`. The stage runs again with your notes, word for word, and pushes the new version here.
 - **Stop:** close this pull request.
 <checkpoint-specific lines: /accept-risk at 3, /reject at 4>
 ```
 
-You are the PR's author on GitHub (the factory uses the human's token), so GitHub will not let them "Approve" or "Request changes" in a review: merging, a slash comment, or closing are the answers.
+Only an approver's actions count (`approvers` in `factory.toml`; `checkpoint.sh` ignores everyone else's comments). Without a factory bot (`docs/BOT-SETUP.md`) the factory uses the human's own token, so the human is the PR's author and GitHub will not let them Approve or Request changes: merging, a slash comment, or closing are the answers. With a bot, a ruleset makes their approving review a requirement for the files a checkpoint is about.
 
 **Waiting on a checkpoint.** After opening it, `ledger <clone> set checkpoint.pending "<n> <owner/repo>#<pr> <since-comment-id or 0>"`. Tell the human the PR link and how to answer, in two lines. Then run `bash $F/checkpoint.sh <owner/repo> <pr> --since <id> --wait` with `run_in_background: true` and end your turn. When it exits, act on its first line:
 
 - `MERGED`: approved. Record the human's words verbatim if the output has any (`/accept-risk` text): `ledger <clone> set direction.<checkpoint> "<their words>"`. Never paraphrase: a paraphrase is how "not built" once became "optional". Clear `checkpoint.pending`, `bash $F/branch.sh <clone> main`, and continue.
 - `REVISE <comment-id>`: the lines after it are the human's notes, verbatim. `ledger set direction.<checkpoint> "<notes>"`. Run the stage again on the same branch with the notes as Human direction, gate it, push with `land.sh ... --checkpoint` (it updates the same PR), comment on the PR "Revised in `<sha>`: <one line>. Ready for review." (never start a factory comment with `/`), set `checkpoint.pending` with the new `--since <comment-id>`, and wait again.
+- `REVISE` output may end with "Inline review comments:" lines (`path:line: text`) the human left on the Files tab. They are part of the notes: pass them on verbatim too.
 - `REJECTED <comment-id>` (checkpoint 4) and `STOPPED`: see the checkpoint.
+- `VIOLATION <who>`: someone who is not an approver merged the checkpoint. Stop the line at once and tell the human who and which pull request. Build nothing on it.
+- `ERROR <why>`: GitHub could not be read. Tell the human; `/factory <slug>` resumes the wait.
 
 If the session ended while waiting, `/factory <slug>` resumes here: run `checkpoint.sh` once without `--wait` and act on it, or wait again.
 
@@ -158,7 +161,7 @@ Open the production pull request in the fleet repo: `bash $P/promote.sh <clone> 
 
 Then wait (section 2). On:
 
-- `MERGED`: `bash $F/release.sh <clone> final <X.Y.Z>` (tag `vX.Y.Z` on the candidate's commit, GitHub Release), then `bash $P/promote.sh <clone> prod vX.Y.Z --after-merge`. `LIVE prod`: go to 12. `FAILED` + `ROLLED BACK`: prod is back on the previous version; tell the human at once with the output, and stop. `NO ROLLBACK TARGET`: say so plainly; the failed first release is still serving; ask whether to fix forward. `ROLLBACK FAILED`: say so first, loudly; prod needs a human now.
+- `MERGED`: `bash $F/release.sh <clone> final <X.Y.Z> <vX.Y.Z-rc.N>`, naming the candidate the pull request pinned (it tags `vX.Y.Z` on that commit, refuses a candidate without a successful QA Deployment, and publishes the GitHub Release as a pre-release until prod proves it), then `bash $P/promote.sh <clone> prod vX.Y.Z --after-merge`. `LIVE prod`: go to 12. `FAILED` + `ROLLED BACK`: prod is back on the previous version; tell the human at once with the output, and stop. `NO ROLLBACK TARGET`: say so plainly; the failed first release is still serving; ask whether to fix forward. `ROLLBACK FAILED`: say so first, loudly; prod needs a human now.
 - `REJECTED`: `ledger set direction.production "<notes>"`. File one issue with the notes verbatim (`--label factory:ticket --label factory:review --label ready-for-agent --parent <spec#>`, body with `## What to build` quoting the notes and `## Acceptance criteria` the builder may refine). Back to 7, then 8, dev, a new candidate, and a new checkpoint 4.
 - `STOPPED`: QA keeps the candidate; prod is untouched. Tell the human.
 

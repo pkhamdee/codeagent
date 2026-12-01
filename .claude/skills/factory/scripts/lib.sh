@@ -15,6 +15,88 @@ cfg() {
   echo "${v:-$2}"
 }
 
+# --- identities -----------------------------------------------------------------------------
+# The factory acts on GitHub as a bot account when one is set up (docs/BOT-SETUP.md): its token
+# is in bot_token_file, and every script uses it by default. Only setup steps that need an admin
+# (creating a repo, rulesets, deploy keys) call as_owner, which falls back to the human's own
+# gh login. With no bot, the factory and the human share one identity and approvals cannot be
+# told apart from the factory's own actions: checkpoint.sh says so.
+bot_token_file() { local f; f=$(cfg bot_token_file "~/.config/codeagent/bot-token"); echo "${f/#\~/$HOME}"; }
+have_bot() { [ -s "$(bot_token_file)" ]; }
+as_bot() { if have_bot; then GH_TOKEN=$(cat "$(bot_token_file)"); export GH_TOKEN; fi; }
+as_owner() { unset GH_TOKEN GITHUB_TOKEN; }
+bot_login() { have_bot && GH_TOKEN=$(cat "$(bot_token_file)") gh api user --jq .login 2>/dev/null; }
+# approvers: the GitHub logins whose merges and slash comments count at a checkpoint.
+approvers() {
+  local a; a=$(cfg approvers "")
+  if [ -n "$a" ]; then echo "$a" | tr ', ' '\n\n' | sed '/^$/d'; else (as_owner; gh api user --jq .login 2>/dev/null); fi
+}
+is_approver() { approvers | grep -qixF "$1"; }
+as_bot
+# git_net <args>: git for pushes. With a bot, authenticate as the bot whatever credential
+# helper the human's own git uses, so pushes are the factory's, not the human's.
+git_net() {
+  if have_bot; then git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; else git "$@"; fi
+}
+
+# protect_repo <owner/repo>: main changes only by pull request; release tags are never moved or
+# deleted. With a bot, files listed in CODEOWNERS also need the owner's approving review, which
+# is what makes a checkpoint an approval GitHub enforces.
+protect_repo() {
+  local repo=$1 co=false body id; have_bot && co=true
+  body=$(cat <<JSON
+{"name":"Protect main","target":"branch","enforcement":"active",
+ "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
+ "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
+  {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":true,
+   "require_code_owner_review":$co,"require_last_push_approval":false,"required_review_thread_resolution":false}}]}
+JSON
+)
+  id=$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name=="Protect main") | .id' 2>/dev/null)
+  if [ -n "$id" ]; then echo "$body" | gh api -X PUT "repos/$repo/rulesets/$id" --input - >/dev/null 2>&1
+  else echo "$body" | gh api -X POST "repos/$repo/rulesets" --input - >/dev/null 2>&1; fi \
+    || info "warning: could not protect main on $repo (GitHub Free does not enforce rulesets on private repos)."
+  gh api "repos/$repo/rulesets" --jq '.[].name' 2>/dev/null | grep -qx "Protect release tags" || \
+  gh api -X POST "repos/$repo/rulesets" --input - >/dev/null 2>&1 <<'JSON' || true
+{"name":"Protect release tags","target":"tag","enforcement":"active",
+ "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},
+ "rules":[{"type":"deletion"},{"type":"update"}]}
+JSON
+}
+
+# invite_bot <owner/repo>: give the bot write access and accept the invitation as the bot.
+invite_bot() {
+  have_bot || return 0
+  local repo=$1 bot id; bot=$(bot_login) || return 0
+  gh api "repos/$repo/collaborators/$bot" >/dev/null 2>&1 && return 0
+  gh api -X PUT "repos/$repo/collaborators/$bot" -f permission=push >/dev/null || { info "warning: could not invite $bot to $repo"; return 0; }
+  id=$(GH_TOKEN=$(cat "$(bot_token_file)") gh api user/repository_invitations --jq ".[] | select(.repository.full_name==\"$repo\") | .id" 2>/dev/null | head -1)
+  [ -n "$id" ] && GH_TOKEN=$(cat "$(bot_token_file)") gh api -X PATCH "user/repository_invitations/$id" >/dev/null 2>&1
+  info "invited $bot to $repo"
+}
+
+# codeowners <dir> <owner-login> <path>...: write .github/CODEOWNERS for the paths a human must approve.
+codeowners() {
+  local dir=$1 who=$2 p; shift 2
+  mkdir -p "$dir/.github"
+  { echo "# Changes to these files need the owner's approving review (the factory's checkpoints)."
+    for p in "$@" /.github/CODEOWNERS; do echo "$p @$who"; done; } > "$dir/.github/CODEOWNERS"
+}
+
+# with_timeout <seconds> <command...>: run it, kill it at the deadline (exit 142). macOS has no timeout(1).
+with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@"; }
+
+# scrubbed <dir> <command...>: run agent-written code (check.sh, smoke.sh) without the factory's
+# credentials: an empty HOME (no gh login, no git credentials, no kubeconfig) and a minimal
+# environment. Docker stays reachable, since tests build and run containers.
+scrubbed() {
+  local dir=$1 home; shift
+  # A home of its own that persists per product, so package caches survive between runs.
+  if [ -d "$dir/.factory" ]; then home="$dir/.factory/out/home"; mkdir -p "$home"; else home=$(mktemp -d); fi
+  ( cd "$dir" && env -i HOME="$home" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}" \
+      DOCKER_HOST="$(cfg docker_host "")" CI=1 "$@" )
+}
+
 work_dir() { local d; d=$(cfg work_dir "~/repos/factory-work"); echo "${d/#\~/$HOME}"; }
 
 owner() {
@@ -30,7 +112,7 @@ slugify() {
 
 # repo_of <clone>: owner/name from the clone's origin.
 repo_of() {
-  git -C "$1" remote get-url origin 2>/dev/null \
+  git -C "$1" config --get remote.origin.url 2>/dev/null \
     | sed -E 's#^(https://github.com/|git@github.com:|ssh://git@github.com/)##; s#\.git$##'
 }
 
@@ -59,21 +141,46 @@ commit_all() {
 # (ledger direction.*, recorded verbatim at checkpoints) and each fact carried to this target
 # (ledger carry.<target>.*, where target is a stage name or a ticket number).
 carry() {
-  local f="$1/.factory/ledger"; [ -f "$f" ] || return 0
-  sed -n "s/^direction\.\([^=]*\)=/Human direction at checkpoint \1: /p" "$f"
-  sed -n "s/^carry\.$2\.[^=]*=/Carried fact: /p" "$f"
-  sed -n "s/^carry\.all\.[^=]*=/Carried fact: /p" "$f"
+  local f="$1/.factory/ledger" line; [ -f "$f" ] || return 0
+  { sed -n "s/^direction\.\([^=]*\)=/Human direction at checkpoint \1: /p" "$f"
+    sed -n "s/^carry\.$2\.[^=]*=/Carried fact: /p" "$f"
+    sed -n "s/^carry\.all\.[^=]*=/Carried fact: /p" "$f"; } | while IFS= read -r line; do _dec "$line"; done
 }
+
+# Ledger values are one line each: newlines and backslashes are escaped on the way in.
+_enc() { local s=${1//\\/\\\\}; s=${s//$'\n'/\\n}; printf '%s' "$s"; }
+_dec() { printf '%b\n' "$1"; }
 
 # ledger <clone> get <key> | set <key> <value> | show
 # The conductor's own record of where a product stands. Local, not committed.
 ledger() {
   local f="$1/.factory/ledger"; touch "$f"
   case "$2" in
-    get) sed -n "s/^$3=//p" "$f" | tail -1 ;;
-    set) grep -v "^$3=" "$f" > "$f.tmp" || true; echo "$3=$4" >> "$f.tmp"; mv "$f.tmp" "$f" ;;
+    get) local v; v=$(grep -F "$3=" "$f" | grep "^$3=" | tail -1); [ -n "$v" ] && _dec "${v#*=}" ;;
+    set) grep -vF "$3=" "$f" > "$f.tmp" || true; grep -F "$3=" "$f" | grep -v "^$3=" >> "$f.tmp" || true
+         printf '%s=%s\n' "$3" "$(_enc "$4")" >> "$f.tmp"; mv "$f.tmp" "$f" ;;
+    del) grep -v "^$3=" "$f" > "$f.tmp" || true; mv "$f.tmp" "$f" ;;
     show) cat "$f" ;;
   esac
+}
+
+# unported <clone> <release-branch>: release-branch commits that main does not have. A commit
+# counts as on main when `git cherry` finds its patch there, or when a commit on main says it
+# was cherry-picked from it (`-x`), which covers a forward-port whose conflict had to be resolved.
+unported() {
+  local clone=$1 rb=$2 main c; main=$(default_branch "$clone")
+  git -C "$clone" cherry "origin/$main" "origin/$rb" 2>/dev/null | sed -n 's/^+ //p' | while read -r c; do
+    [ "$(git -C "$clone" rev-list --parents -n1 "$c" | wc -w)" -gt 2 ] && continue   # a merge of main
+    git -C "$clone" log "origin/$main" --format=%b --grep "cherry picked from commit $c" -1 | grep -q . && continue
+    echo "$c"
+  done
+}
+
+# qa_passed <clone> <sha>: QA's latest Deployment of exactly this commit succeeded.
+qa_passed() {
+  local repo id; repo=$(repo_of "$1")
+  id=$(gh api "repos/$repo/deployments?environment=qa&sha=$2" --jq '.[0].id // empty' 2>/dev/null)
+  [ -n "$id" ] && [ "$(gh api "repos/$repo/deployments/$id/statuses" --jq '.[0].state // empty' 2>/dev/null)" = success ]
 }
 
 # wait_checks <repo> <pr> <branch> <clone>: wait until every check on the PR is done.
@@ -125,9 +232,17 @@ land() {
   done
   repo=$(repo_of "$clone"); main=$(default_branch "$clone"); base=${base:-$main}
   git -C "$clone" fetch -q --prune origin
-  [ "$(ahead "$clone" "$branch" "$base")" = 0 ] && { info "nothing to land on $branch"; return 0; }
-  git -C "$clone" push -q -u origin "$branch" 2>/dev/null \
-    || git -C "$clone" push -q -u --force-with-lease origin "$branch" || { echo "push of $branch failed"; return 1; }
+  if [ "$(ahead "$clone" "$branch" "$base")" = 0 ]; then
+    [ "$mode" = --checkpoint ] && { echo "nothing to review: $branch has no commits that are not on $base"; return 1; }
+    info "nothing to land on $branch"; return 0
+  fi
+  # Never force: the remote branch may hold the human's own commits (a checkpoint they edited).
+  if ! git_net -C "$clone" push -q -u origin "$branch" 2>/dev/null; then
+    if ! { git -C "$clone" pull -q --rebase origin "$branch" 2>/dev/null && git_net -C "$clone" push -q -u origin "$branch"; }; then
+      git -C "$clone" rebase --abort 2>/dev/null
+      echo "push of $branch failed: the remote branch has commits that do not rebase cleanly under yours"; return 1
+    fi
+  fi
   pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number --jq '.[0].number // empty')
   if [ -n "$pr" ]; then
     gh pr edit "$pr" -R "$repo" --title "$title" --body-file "$body" >/dev/null
@@ -146,9 +261,12 @@ land() {
   if gh pr view "$pr" -R "$repo" --json labels --jq '.labels[].name' | grep -qx factory:checkpoint; then
     echo "pull request #$pr is a checkpoint: only the human merges it"; return 1
   fi
-  if ! gh pr merge "$pr" -R "$repo" "--${method:-$(cfg merge_method squash)}" --delete-branch >/dev/null 2>&1; then
-    [ "$(gh pr view "$pr" -R "$repo" --json state --jq .state)" = MERGED ] \
-      || { echo "merging pull request #$pr failed"; return 1; }
+  if ! err=$(gh pr merge "$pr" -R "$repo" "--${method:-$(cfg merge_method squash)}" --delete-branch 2>&1); then
+    if [ "$(gh pr view "$pr" -R "$repo" --json state --jq .state)" != MERGED ]; then
+      echo "merging pull request #$pr failed: $(echo "$err" | tail -3)"
+      echo "If it needs a code owner's review, it changes a file only the human approves (brief, spec, security review, prod pin)."
+      return 1
+    fi
   fi
   git -C "$clone" fetch -q --prune origin
   git -C "$clone" checkout -q "$main" 2>/dev/null

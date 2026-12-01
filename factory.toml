@@ -12,6 +12,15 @@ private = true
 merge_method = "squash"
 # How long to wait for a pull request's CI checks.
 ci_timeout_min = 30
+# How long a product's check.sh may run before the gate fails it.
+check_timeout_min = 20
+
+# Who approves. The GitHub logins whose merges and slash comments count at a checkpoint,
+# comma-separated. Empty means the login of your own gh account.
+approvers = ""
+# The factory's own GitHub identity (docs/BOT-SETUP.md). When this file holds a token, the
+# factory acts as that account, and your approval is something GitHub enforces.
+bot_token_file = "~/.config/codeagent/bot-token"
 
 # Brakes. A stage that fails its gate this many times stops the line.
 max_attempts = 3

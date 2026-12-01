@@ -39,6 +39,7 @@ Rules for this stage:
 
 - Build what the ticket says. Nothing extra, nothing speculative. A needed thing the ticket missed that is small goes in with a ruling. A needed thing that is large becomes a new issue, in the `slice-tickets` format: labels `factory:ticket` and `ready-for-agent`, `--parent` the spec issue (`gh issue list --label factory:spec`), and the right `--blocked-by` edges.
 - Where the ticket and the spec disagree, the spec wins. Log the ruling.
+- Never edit `.factory/brief.md`, `.factory/spec.md`, or `.factory/security-review.md` in a ticket. The human approved those at a checkpoint, and a pull request that changes them cannot merge without their review. When one is wrong or out of date, log a ruling, name it under Human eyes in your hand-back, and build to the ruling.
 - Follow the spec's interface names and types exactly. Other tickets consume them.
 - When stuck, or when a test fails for a reason you do not understand, switch to the `diagnose` skill. Three failed fixes for one symptom means the premise is wrong.
 - The walking-skeleton ticket also creates `.factory/check.sh`, the CI workflow that runs it on pull requests, and, with the `verify-harness` skill, `.factory/VERIFY.md`. Prove `check.sh` can go red: break a test, run it, see a nonzero exit, restore. CI runs on a fresh Linux runner, so `check.sh` must install or set up everything it needs there.
@@ -68,6 +69,15 @@ When the review returns:
 - **Cannot verify from the diff.** Check each yourself against the code and say what you found in the log.
 - **A finding another ticket owns.** Put it on that ticket, where its builder reads first: `gh issue comment <other#> -R <repo> --body "From the review of #<n>: <the finding>"`. Name it under Carry in your hand-back too.
 
+Keep the review on record. After each round, save the reviewer's final report to `.factory/reviews/issue-<n>.md` (replace the earlier round), and put these two lines at its top:
+
+```
+Verdict: APPROVED
+Reviewed: <the sha the reviewer saw: git rev-parse HEAD at that moment>
+```
+
+`Verdict: RULED` when findings stayed open after the last round and you ruled on each; list those rulings in the file. The gate reads both lines and refuses when product code changed after the reviewed sha, so a fix made after the last review needs another review round, or it does not land. Commits that touch only `.factory/` (the record, the decision log, evidence) may follow.
+
 Three fix rounds at most. If findings are still open after the third, rule on each: fix the load-bearing ones the smallest way, park the rest with a ruling in the decision log.
 
 ## 5. Close the ticket
@@ -75,7 +85,7 @@ Three fix rounds at most. If findings are still open after the third, rule on ea
 Only after a clean review, or a ruling on every open finding:
 
 1. Run `bash .factory/check.sh` one last time. Read the output. It must exit 0.
-2. Tick the criteria in the issue body: write the body with each met criterion as `- [x]`, and a ruling beside any that is not, then `gh issue edit <n> -R <repo> --body-file <file>`.
+2. Tick the criteria in the issue body: write the body with each met criterion as `- [x]`, and end any that is not met with `(ruling: <why it stands unmet>)`, then `gh issue edit <n> -R <repo> --body-file <file>`.
 3. Log the ticket: commit range, review outcome, evidence path, `#<n>`.
 4. Write the pull request description to `.factory/out/pr-body.md` (ignored by git): what changed for the user, how it was proved (the evidence path and the check), the review outcome, and any ruling the human should see. The conductor puts `Closes #<n>` above it.
 5. Commit everything on the branch. `git -C <product> status --porcelain` must print nothing.
