@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# branch.sh <clone> <branch|main>
+# branch.sh <clone> <branch|main> [base]
 # Check out the branch a stage works on: continue it if an earlier attempt left one, else
-# fork it from main. With "main", return to an up-to-date main. Uncommitted work from a dead
+# fork it from origin/<base> (default main; a hotfix forks from release/<major>.x). With "main", return to an up-to-date main. Uncommitted work from a dead
 # run on another branch is stashed, never lost.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-clone=${1:?usage: branch.sh <clone> <branch|main>}; target=${2:?usage: branch.sh <clone> <branch|main>}
+clone=${1:?usage: branch.sh <clone> <branch|main> [base]}; target=${2:?usage: branch.sh <clone> <branch|main> [base]}; base=${3:-}
 git -C "$clone" fetch -q --prune origin
 main=$(default_branch "$clone")
 current=$(git -C "$clone" branch --show-current)
@@ -23,6 +23,8 @@ elif git -C "$clone" rev-parse --verify -q "refs/heads/$target" >/dev/null; then
 elif git -C "$clone" rev-parse --verify -q "refs/remotes/origin/$target" >/dev/null; then
   git -C "$clone" checkout -q -B "$target" "origin/$target"
 else
-  git -C "$clone" checkout -q -B "$target" "origin/$main"
+  base=${base:-$main}
+  git -C "$clone" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null || die "no branch origin/$base"
+  git -C "$clone" checkout -q -B "$target" "origin/$base"
 fi
 echo "$target"

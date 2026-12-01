@@ -24,6 +24,7 @@ labels() {
            "factory:built|0e8a16|Built, reviewed, and green; the conductor lands it" \
            "factory:gave-up|b60205|The factory gave up on this ticket; needs a human" \
            "factory:qa|e99695|Filed by the conductor for a failure a release candidate showed in QA" \
+           "factory:hotfix|b60205|A patch built on a release branch and forward-ported to main" \
            "factory:review|e99695|Filed from the human's notes when production was rejected" \
            "factory:checkpoint|d93f0b|Waiting for the human: merge to approve, /revise to change, close to stop" \
            "ready-for-agent|c2e0c6|Fully specified, ready for an AFK agent"; do

@@ -35,6 +35,8 @@ Use the `tdd-loop` skill. One acceptance criterion at a time:
 
 Rules for this stage:
 
+- **A hotfix** (a `factory:hotfix` issue, a branch from `release/<major>.x`) is the smallest change that fixes the defect, with a test that reproduces it first. No refactor, no feature, no dependency change: it ships without anything else from `main`, and the conductor forward-ports it there.
+
 - Build what the ticket says. Nothing extra, nothing speculative. A needed thing the ticket missed that is small goes in with a ruling. A needed thing that is large becomes a new issue, in the `slice-tickets` format: labels `factory:ticket` and `ready-for-agent`, `--parent` the spec issue (`gh issue list --label factory:spec`), and the right `--blocked-by` edges.
 - Where the ticket and the spec disagree, the spec wins. Log the ruling.
 - Follow the spec's interface names and types exactly. Other tickets consume them.

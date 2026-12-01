@@ -13,6 +13,8 @@ In Claude Code, in this folder:
 /factory ideas/inbox/my-idea.md        # or an idea file (see ideas/TEMPLATE.md)
 /factory my-idea                       # resume a product after a stop or a crash
 /factory status                        # every product, its stage, and what runs where
+/factory release my-idea [1.0.0]       # release what is on main now: verify, QA, production PR
+/factory hotfix my-idea 0.2.1 "<fix>"   # patch a release series from release/0.x, forward-ported to main
 ```
 
 Requirements: Claude Code; `git`; `gh` 2.94+ logged in with `repo` and `workflow` scopes; Rancher Desktop with Kubernetes on (context `rancher-desktop`, the `dockerd` engine); the `flux` CLI; `jq`. The first deploy installs Flux on the cluster from a private fleet repo it creates (`factory.toml`, `fleet_repo`).
@@ -79,6 +81,21 @@ fleet repo (private) ──► Flux ──► <slug>-dev   http://<slug>-dev.loc
 - **Prod rolls back by itself** when its smoke test fails, by a fleet pull request to the previous pin. By hand: `promote.sh <clone> prod v<previous>`.
 
 See the `platform` skill for the details and the commands that show what runs where.
+
+## Versions, release branches, and hotfixes
+
+The tag-based workflow of eshop-infra: one `release/<major>.x` branch per major series, release candidates `vX.Y.Z-rc.N` for QA, the release `vX.Y.Z` on the very commit QA passed.
+
+- **Versions.** The ship stage picks the next one: a **major** when the release breaks something a user or an operator relies on (each break listed first in the Attention section), a **minor** for new behavior, a **patch** for fixes. A version you name in the idea or in `/factory release` wins. The first major, `1.0.0`, creates `release/1.x`; `release/0.x` stays for patches.
+- **`/factory release <slug> [version]`** releases what is on `main` since the last release, without building anything new: verify, dev, ship, candidate, QA, then the production pull request.
+- **`/factory hotfix <slug> <X.Y.Z> "<fix>"`** patches an older series without anything new from `main`:
+  1. the conductor files a `factory:hotfix` issue;
+  2. the fix is built test-first on a branch from `release/<major>.x` and lands there by pull request, with its release note;
+  3. `forward-port.sh` cherry-picks every release-branch commit `main` lacks into a pull request to `main` (this one closes the issue);
+  4. `release.sh patch` cuts `vX.Y.Z-rc.N` from the release branch alone, and refuses while any fix is missing from `main`;
+  5. QA, the production pull request, prod.
+
+  A full candidate from `main` refuses the same way, so a release-branch fix can never be dropped by the next release.
 
 ## Safety
 

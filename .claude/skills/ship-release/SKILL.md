@@ -30,7 +30,16 @@ Add a `LICENSE` only if the idea names one. Otherwise note the gap in the releas
 
 ## 3. Changelog and version
 
-Write `CHANGELOG.md` with one entry for this version: what a user can now do, in their words, grouped as Added, Changed, Fixed. The first release is `v0.1.0` unless the idea says otherwise. A later release takes the next version after the newest `v*` tag (`git tag -l 'v*' --sort=-v:refname | head -1`): minor for new behavior, patch for fixes only. Set the version wherever the stack keeps it.
+Write `CHANGELOG.md` with one entry for this version: what a user can now do, in their words, grouped as Added, Changed, Fixed. The version, in this order:
+
+1. A version the human named (in the idea, or in Carried forward) wins.
+2. The first release is `v0.1.0`.
+3. Otherwise the next version after the newest release tag (`git tag -l 'v*' --sort=-v:refname | grep -vE -- '-rc\.' | head -1`):
+   - **major** when this release breaks something a user or an operator relies on: a removed or renamed route or page, a changed response a client parses, a removed or renamed configuration variable, a data format a rollback cannot read. List each break in the release note's Attention section, first. The first `1.0.0` is a major too: it promises that later 1.x releases keep what it does. A major version gets its own release branch (`release/<major>.x`), cut by the conductor from `main`.
+   - **minor** for new behavior that breaks nothing;
+   - **patch** for fixes only.
+
+In a **hotfix** (Carried forward says "patch release vX.Y.Z on release/N.x"), you work on a branch from that release branch, the version is given, the CHANGELOG gets one entry for it, and the README changes only if the fix changes what it says. The release note's Attention section says what was broken, since when (the first version that had it), and that the fix is forward-ported to `main`. Set the version wherever the stack keeps it.
 
 ## 4. Build the artifact
 

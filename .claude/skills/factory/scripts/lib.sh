@@ -44,7 +44,8 @@ default_branch() {
   b=${b#origin/}; echo "${b:-main}"
 }
 
-ahead() { git -C "$1" rev-list --count "origin/$(default_branch "$1")..$2" 2>/dev/null || echo 0; }
+# ahead <clone> <branch> [base]: commits on branch not on base (default: main).
+ahead() { git -C "$1" rev-list --count "origin/${3:-$(default_branch "$1")}..$2" 2>/dev/null || echo 0; }
 
 dirty() { git -C "$1" status --porcelain; }
 
@@ -110,23 +111,28 @@ wait_checks() {
   done
 }
 
-# land <clone> <branch> <title> <body-file> [--checkpoint]: push, open or update the PR, wait
-# for CI, merge, and bring local main up to date. Returns 0 when merged or nothing to land.
+# land <clone> <branch> <title> <body-file> [--checkpoint] [--base <branch>]: push, open or update
+# the PR (into main, or --base, e.g. release/0.x for a hotfix), wait for CI, merge (--method
+# squash|merge|rebase overrides factory.toml), and bring local main up to date. Returns 0 when merged or nothing to land.
 # With --checkpoint the PR is labelled factory:checkpoint and left open for the human, whose
 # merge is the approval; it prints the PR number once CI is green. A checkpoint PR is never
 # merged by the factory, with or without the flag.
 land() {
-  local clone=$1 branch=$2 title=$3 body=$4 mode=${5:-} repo main pr url err
-  repo=$(repo_of "$clone"); main=$(default_branch "$clone")
+  local clone=$1 branch=$2 title=$3 body=$4 mode="" base="" method="" repo main pr url err
+  shift 4
+  while [ $# -gt 0 ]; do
+    case "$1" in --checkpoint) mode=--checkpoint; shift ;; --base) base=$2; shift 2 ;; --method) method=$2; shift 2 ;; *) echo "land: unknown argument $1"; return 1 ;; esac
+  done
+  repo=$(repo_of "$clone"); main=$(default_branch "$clone"); base=${base:-$main}
   git -C "$clone" fetch -q --prune origin
-  [ "$(ahead "$clone" "$branch")" = 0 ] && { info "nothing to land on $branch"; return 0; }
+  [ "$(ahead "$clone" "$branch" "$base")" = 0 ] && { info "nothing to land on $branch"; return 0; }
   git -C "$clone" push -q -u origin "$branch" 2>/dev/null \
     || git -C "$clone" push -q -u --force-with-lease origin "$branch" || { echo "push of $branch failed"; return 1; }
   pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number --jq '.[0].number // empty')
   if [ -n "$pr" ]; then
     gh pr edit "$pr" -R "$repo" --title "$title" --body-file "$body" >/dev/null
   else
-    url=$(gh pr create -R "$repo" --base "$main" --head "$branch" --title "$title" --body-file "$body") \
+    url=$(gh pr create -R "$repo" --base "$base" --head "$branch" --title "$title" --body-file "$body") \
       || { echo "could not open a pull request for $branch"; return 1; }
     pr=${url##*/}
   fi
@@ -140,7 +146,7 @@ land() {
   if gh pr view "$pr" -R "$repo" --json labels --jq '.labels[].name' | grep -qx factory:checkpoint; then
     echo "pull request #$pr is a checkpoint: only the human merges it"; return 1
   fi
-  if ! gh pr merge "$pr" -R "$repo" "--$(cfg merge_method squash)" --delete-branch >/dev/null 2>&1; then
+  if ! gh pr merge "$pr" -R "$repo" "--${method:-$(cfg merge_method squash)}" --delete-branch >/dev/null 2>&1; then
     [ "$(gh pr view "$pr" -R "$repo" --json state --jq .state)" = MERGED ] \
       || { echo "merging pull request #$pr failed"; return 1; }
   fi

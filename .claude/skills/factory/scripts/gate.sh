@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# gate.sh <stage> <clone> <branch> [ticket#]
+# gate.sh <stage> <clone> <branch> [ticket#] [base]   (base: the branch it lands on, default main)
 # The code-checked gate after a stage. Exit 0 and print "PASS <stage>" when it passes;
 # exit 1 and print the reason when it fails. A stage agent's say-so never counts.
 # Stages: frame spec security tickets build verify deploy ship
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 
-stage=${1:?usage: gate.sh <stage> <clone> <branch> [ticket#]}; clone=${2:?}; branch=${3:?}; ticket=${4:-}
+stage=${1:?usage: gate.sh <stage> <clone> <branch> [ticket#] [base]}; clone=${2:?}; branch=${3:?}; ticket=${4:-}; base=${5:-}
 fd="$clone/.factory"; repo=$(repo_of "$clone")
 fail() { echo "GATE FAILED ($stage): $*"; exit 1; }
 
@@ -88,14 +88,14 @@ build)
   [ -n "$ticket" ] || fail "usage: gate.sh build <clone> <branch> <ticket#>"
   state=$(gh issue view "$ticket" -R "$repo" --json state,body --jq '.state')
   [ "$state" = OPEN ] || fail "issue #$ticket is not open"
-  [ "$(ahead "$clone" "$branch")" != 0 ] || fail "branch $branch has no commits that are not on main"
+  [ "$(ahead "$clone" "$branch" "$base")" != 0 ] || fail "branch $branch has no commits that are not on ${base:-main}"
   unticked=$(gh issue view "$ticket" -R "$repo" --json body --jq '.body' | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -iE 'ruling' | head -3)
   [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria with no ruling beside them: $unticked"
   committed; check_green ;;
 verify)
   f="$fd/verify-report.md"
   [ -f "$f" ] || fail "verify-report.md does not exist"
-  [ -n "$(git -C "$clone" log -1 --format=%H "origin/$(default_branch "$clone")..HEAD" -- .factory/verify-report.md)" ] \
+  [ -n "$(git -C "$clone" log -1 --format=%H "origin/${base:-$(default_branch "$clone")}..HEAD" -- .factory/verify-report.md)" ] \
     || fail "verify-report.md was not rewritten on this branch"
   verdict=$(sed -nE 's/^Verdict:[[:space:]]*(VERIFIED|NOT VERIFIED|INCONCLUSIVE)[[:space:]]*$/\1/p' "$f" | head -1)
   [ -n "$verdict" ] || fail "verify-report.md needs a line 'Verdict: VERIFIED', 'Verdict: NOT VERIFIED' or 'Verdict: INCONCLUSIVE'"
