@@ -9,8 +9,9 @@ frame ─► ⏸ brief PR ─► spec ─► ⏸ spec PR ─► security ─► 
 
 ## Where things live
 
-- `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoint pull requests, release mode and hotfix mode, and its scripts (`provision`, `branch`, `gate`, `land`, `checkpoint`, `release`, `forward-port`). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
-- `.claude/skills/platform/` is production: Flux on Rancher Desktop synced from the private fleet repo (`factory.toml` `fleet_repo`), and its scripts (`bootstrap`, `onboard`, `promote`).
+- `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoint pull requests, release mode and hotfix mode, and its scripts (`provision`, `branch`, `gate`, `land`, `checkpoint`, `release`, `forward-port`, and the brakes `attempt`, `lock`, `timer`). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
+- `.claude/skills/platform/` is production: Flux on Rancher Desktop synced from the private fleet repo (`factory.toml` `fleet_repo`), a registry in the cluster, and its scripts (`bootstrap`, `onboard`, `promote`, `watch`, `bot`).
+- `tests/` holds the factory's own tests: `bash tests/run.sh` and `python3 tests/guard_test.py`. Run both after changing a script or the guard; CI does.
 - `.claude/skills/` also holds one skill per stage and the discipline skills they use. Most are blended from `vendor/`; `docs/SKILL-MAP.md` says what came from where.
 - `.claude/agents/`: `stage-runner` (runs one stage in a fresh context), and the seats `reviewer`, `cold-reader`, `adversary`, `security-architect`.
 - `vendor/` is a verbatim copy of upstream skills. Read it, never edit it. `bin/sync-upstream` refreshes it.
@@ -27,7 +28,7 @@ A factory run is a `stage-runner` (or a seat it starts) working for the conducto
 2. **Four things stop you, and only these.** An irreversible or destructive operation. A security-sensitive action. A side effect beyond your product's GitHub issues and your branch's commits (a push, a pull request, a tag, a release, a deploy, a cluster change, another repository, a message to a person). A stage so broken that every path forward is a guess. For any of them, write what you found into the decision log and the stage artifact, and hand back without passing the gate.
 3. **Evidence before claims.** Say a thing works only after you ran the command that proves it in this run and read its output. The conductor reruns the gate anyway.
 4. **Never weaken a check to pass it.** A failing test, `check.sh`, a smoke test, or a done predicate changes only when it is wrong, in its own commit that says why.
-5. **Stay in your clone and on your branch.** Write only under the product clone, `learnings/`, or a temp dir. Commit on the branch your prompt names and never push: the conductor lands it. On GitHub, touch only your product's issues, with `-R <repo>`. A hook enforces this.
+5. **Stay in your clone and on your branch.** Write only under the product clone, `learnings/`, or a temp dir. Commit on the branch your prompt names and never push: the conductor lands it. On GitHub, touch only your product's issues, with `-R <repo>`; never comment on or review a pull request (that is how the human answers a checkpoint), and never handle tokens. Start no agent but the seats your skill names. A hook enforces this.
 6. **Log decisions as you go** with the `decision-log` skill. One row per fork, ruling, revert, or verified unit.
 7. **Fresh seats get file paths, not pasted context.**
 8. **Read `principles` before design or review work**, and read the leaf file for any principle you apply.

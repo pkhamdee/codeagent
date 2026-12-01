@@ -30,5 +30,92 @@ gh repo edit "$fleet" --delete-branch-on-merge --enable-squash-merge >/dev/null 
 fc="$(work_dir)/_fleet"
 if [ ! -d "$fc/.git" ]; then mkdir -p "$(work_dir)"; gh repo clone "$fleet" "$fc" -- -q; fi
 git -C "$fc" fetch -q origin && git -C "$fc" checkout -q main && git -C "$fc" reset -q --hard origin/main
+
+# The image registry: inside the cluster, with its own volume, so an image outlives a prune of
+# the Docker engine and every environment runs an exact digest. Lands by fleet pull request.
+reg=$(cfg registry localhost:30500); port=${reg##*:}
+if [ ! -f "$fc/clusters/local/registry.yaml" ]; then
+  git -C "$fc" checkout -q -B platform/registry origin/main
+  cat > "$fc/clusters/local/registry.yaml" <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: factory-registry
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+  namespace: factory-registry
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  namespace: factory-registry
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: registry
+  template:
+    metadata:
+      labels:
+        app: registry
+    spec:
+      containers:
+        - name: registry
+          image: registry:2.8.3
+          ports:
+            - containerPort: 5000
+          env:
+            - name: REGISTRY_STORAGE_DELETE_ENABLED
+              value: "true"
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: 5000
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/registry
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: factory-registry
+spec:
+  type: NodePort
+  selector:
+    app: registry
+  ports:
+    - port: 5000
+      targetPort: 5000
+      nodePort: $port
+YAML
+  commit_all "$fc" "platform: an image registry in the cluster ($reg)"
+  body=$(mktemp); echo "Images are pushed here once per commit and every environment pins a digest." > "$body"
+  land "$fc" platform/registry "platform: image registry" "$body" >/dev/null || die "could not land the registry"
+  flux reconcile source git flux-system -n flux-system >/dev/null 2>&1
+  flux reconcile kustomization flux-system -n flux-system >/dev/null 2>&1
+fi
+kubectl -n factory-registry rollout status deployment/registry --timeout=180s >&2 || die "the registry did not start"
 flux get kustomizations -A >&2
 echo "$fc"

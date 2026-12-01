@@ -65,7 +65,7 @@ Never edit the product yourself to get a gate through, and never weaken a gate. 
 | tickets | `slice-tickets` | `factory/tickets` | open spec issue; every issue in `.factory/out/tickets.txt` exists and is labelled, parented, with criteria and earlier-only blockers | `tickets: <N> issues under #<spec>` |
 | build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no product change after that sha, committed, check.sh green | the issue title; body starts `Closes #<n>` |
 | verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets | `verify: <verdict> (cycle <c>)` |
-| deploy | `deploy-pipeline` | `factory/deploy` | Dockerfile, deploy/base, overlays dev/qa/prod with the right namespace and `imagePullPolicy: Never`, smoke.sh, runbook with Rollback; check.sh green | `deploy: image, manifests, smoke test` |
+| deploy | `deploy-pipeline` | `factory/deploy` | Dockerfile, deploy/base, overlays dev/qa/prod with the right namespace, `image: <slug>` untagged and `imagePullPolicy: IfNotPresent`, smoke.sh, runbook with Rollback; check.sh green | `deploy: image, manifests, smoke test` |
 | ship | `ship-release` | `factory/ship` | RELEASE.md names a new version and has Attention; CHANGELOG entry; check.sh green | `ship: v<X.Y.Z>` |
 | retro | `retro` | none (main) | none | — |
 
@@ -136,7 +136,7 @@ Runner with `verify-product` on `factory/verify-<cycle>` (it starts its own adve
 
 ## 9. Deploy and dev
 
-1. `bash $P/bootstrap.sh` (idempotent: Flux on the cluster, synced from the fleet repo).
+1. `bash $P/bootstrap.sh` (idempotent: Flux on the cluster synced from the fleet repo, and the image registry).
 2. Runner with `deploy-pipeline` on `factory/deploy`, with `carry <clone> deploy` (the controls the security review gave this stage, environment facts). Gate `deploy`, land.
 3. `bash $P/onboard.sh <clone>`, then `bash $P/promote.sh <clone> dev`. It prints `LIVE dev ...` or `FAILED dev ...`. On FAILED, rerun the deploy runner on `factory/deploy-<k>` with that output as the gate failure, land, promote again.
 
@@ -164,7 +164,12 @@ Open the production pull request in the fleet repo: `bash $P/promote.sh <clone> 
 
 Then wait (section 2). On:
 
-- `MERGED`: `bash $F/release.sh <clone> final <X.Y.Z> <vX.Y.Z-rc.N>`, naming the candidate the pull request pinned (it tags `vX.Y.Z` on that commit, refuses a candidate without a successful QA Deployment, and publishes the GitHub Release as a pre-release until prod proves it), then `bash $P/promote.sh <clone> prod vX.Y.Z --after-merge`. `LIVE prod`: go to 12. `FAILED` + `ROLLED BACK`: prod is back on the previous version; tell the human at once with the output, and stop. `NO ROLLBACK TARGET`: say so plainly; the failed first release is still serving; ask whether to fix forward. `ROLLBACK FAILED`: say so first, loudly; prod needs a human now.
+- `MERGED`: `bash $F/release.sh <clone> final <X.Y.Z> <vX.Y.Z-rc.N>`, naming the candidate the pull request pinned (it tags `vX.Y.Z` on that commit, refuses a candidate without a successful QA Deployment, and publishes the GitHub Release as a pre-release until prod proves it), then `bash $P/promote.sh <clone> prod vX.Y.Z --after-merge`. `LIVE prod`: go to 12. Otherwise tell the human at once, with the output, and stop:
+  - `ROLLED BACK`: prod is back on the previous version, smoke-tested.
+  - `ROLLBACK NEEDS APPROVAL <repo>#<pr>` (a factory bot is set up, so a prod pin needs the human): prod still serves the failed release until they approve and merge that pull request. Give the link first.
+  - `NO ROLLBACK TARGET`: the failed first release is still serving; ask whether to fix forward.
+  - `ROLLBACK FAILED`: say so first, loudly; prod needs a human now.
+  - `ALREADY LIVE` / `ALREADY FAILED`: the watcher (`platform/scripts/watch.sh`) or an earlier run finished this promotion; report what it recorded.
 - `REJECTED`: `ledger set direction.production "<notes>"`. File one issue with the notes verbatim (`--label factory:ticket --label factory:review --label ready-for-agent --parent <spec#>`, body with `## What to build` quoting the notes and `## Acceptance criteria` the builder may refine). Back to 7, then 8, dev, a new candidate, and a new checkpoint 4.
 - `STOPPED`: QA keeps the candidate; prod is untouched. Tell the human.
 

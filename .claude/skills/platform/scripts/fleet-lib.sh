@@ -1,0 +1,99 @@
+# Sourced by the platform scripts: where a product's environment is pinned in the fleet repo.
+# One file per product and environment, so a prod pin (which needs the owner's review when a
+# factory bot is set up) never shares a file, or a merge conflict, with dev or QA.
+FC="$(work_dir)/_fleet"
+REG=$(cfg registry localhost:30500)
+ZERO_SHA=0000000000000000000000000000000000000000
+ZERO_DIGEST=sha256:0000000000000000000000000000000000000000000000000000000000000000
+pin_file() { echo "$FC/clusters/local/$1-$2.yaml"; }   # pin_file <slug> <env>
+
+# write_pin_file <slug> <env> <owner/repo>: a suspended environment, waiting for its first promotion.
+write_pin_file() {
+  local slug=$1 env=$2 repo=$3
+  cat > "$(pin_file "$slug" "$env")" <<YAML
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: $slug-$env
+  namespace: flux-system
+spec:
+  suspend: true # pin: $env suspend
+  interval: 1m
+  url: ssh://git@github.com/$repo
+  secretRef:
+    name: $slug-deploy-key
+  ref:
+    commit: "$ZERO_SHA" # pin: $env ref
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: $slug-$env
+  namespace: flux-system
+spec:
+  suspend: true # pin: $env suspend
+  interval: 5m
+  path: ./deploy/overlays/$env
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: GitRepository
+    name: $slug-$env
+  images:
+    - name: $slug
+      newName: $REG/$slug
+      digest: "$ZERO_DIGEST" # pin: $env image
+  patches:
+    # Images come from the cluster's registry by digest: pull when the node does not have them.
+    - target:
+        kind: Deployment
+      patch: |
+        - op: add
+          path: /spec/template/spec/containers/0/imagePullPolicy
+          value: IfNotPresent
+YAML
+}
+
+# set_pin <file> <env> <commit> <digest>: point the environment at a commit and image, unsuspended.
+set_pin() {
+  sed -i '' -E \
+    -e "s|^( *commit: )\"[0-9a-f]+\"( # pin: $2 ref)$|\1\"$3\"\2|" \
+    -e "s|^( *digest: )\"[^\"]*\"( # pin: $2 image)$|\1\"$4\"\2|" \
+    -e "s|^( *suspend: )(true\|false)( # pin: $2 suspend)$|\1false\3|" "$1"
+}
+pin_commit() { sed -nE "s|^ *commit: \"([0-9a-f]+)\" # pin: $2 ref$|\1|p" "$1" | head -1; }   # <file-or-stdin> <env>
+pin_digest() { sed -nE "s|^ *digest: \"([^\"]*)\" # pin: $2 image$|\1|p" "$1" | head -1; }
+
+# fleet_lock / fleet_unlock: the fleet clone has one working tree; one script in it at a time.
+fleet_lock() {
+  local n=0
+  until mkdir "$FC/.git/factory.lock" 2>/dev/null; do
+    n=$((n + 1)); [ $n -gt 120 ] && die "the fleet clone has been locked for 10 minutes ($FC/.git/factory.lock). Remove it if no promotion is running."
+    sleep 5
+  done
+  trap 'rmdir "$FC/.git/factory.lock" 2>/dev/null' EXIT
+}
+
+# ensure_image <clone> <slug> <sha>: the image for exactly this commit is in the registry, built
+# once. Prints its digest (sha256:...). An image that exists is never rebuilt, so what QA tested
+# is byte for byte what prod runs.
+ensure_image() {
+  local clone=$1 slug=$2 sha=$3 ref wt
+  ref="$REG/$slug:${sha:0:12}"
+  if ! docker pull -q "$ref" >/dev/null 2>&1; then
+    if docker image inspect "$slug:${sha:0:12}" >/dev/null 2>&1; then
+      docker tag "$slug:${sha:0:12}" "$ref"            # built before the registry existed
+    else
+      wt=$(mktemp -d)/src
+      git -C "$clone" worktree add -q --detach "$wt" "$sha" || { echo "cannot check out $sha" >&2; return 1; }
+      info "building $ref"
+      docker build -q -t "$ref" --label "org.opencontainers.image.revision=$sha" \
+        --label "org.opencontainers.image.source=https://github.com/$(repo_of "$clone")" "$wt" >&2 \
+        || { git -C "$clone" worktree remove --force "$wt"; echo "docker build of $sha failed" >&2; return 1; }
+      git -C "$clone" worktree remove --force "$wt"
+    fi
+    docker push -q "$ref" >&2 || { echo "could not push $ref (is the registry up? platform/scripts/bootstrap.sh)" >&2; return 1; }
+  fi
+  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" | sed -n "s|^$REG/$slug@||p" | head -1
+}

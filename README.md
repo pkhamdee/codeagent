@@ -75,10 +75,11 @@ fleet repo (private) ──► Flux ──► <slug>-dev   http://<slug>-dev.loc
                                  ► <slug>-prod  http://<slug>.localhost       a release, after checkpoint 4
 ```
 
-- **Build once, promote everywhere.** The image `<slug>:<commit>` is built once per commit on Rancher Desktop's own Docker engine, which k3s uses, so there is no registry and no pull secret. QA and prod run the same image.
-- **Promotion is a pull request** in the fleet repo that pins an environment to a commit and image (`platform/scripts/promote.sh`). Flux applies it; the conductor waits for the rollout, runs the product's `deploy/smoke.sh`, and records a GitHub Deployment.
-- **Releases** follow the tag-based workflow: `release/N.x`, a candidate `vX.Y.Z-rc.N` for QA, and after your approval `vX.Y.Z` on the same commit with a GitHub Release.
-- **Prod rolls back by itself** when its smoke test fails, by a fleet pull request to the previous pin. By hand: `promote.sh <clone> prod v<previous>`.
+- **Build once, promote everywhere.** The image for a commit is built once and pushed to a registry inside the cluster. Every environment pins its digest, so QA and prod run the same bytes, and a pruned Docker engine pulls them back.
+- **Promotion is a pull request** in the fleet repo that changes one environment's file (`platform/scripts/promote.sh`). Flux applies it; the factory waits for the rollout, runs the product's `deploy/smoke.sh`, and records a GitHub Deployment.
+- **Releases** follow the tag-based workflow: `release/N.x`, a candidate `vX.Y.Z-rc.N` for QA, and after your approval `vX.Y.Z` on the same commit. Only a candidate that passed QA can be released. The GitHub Release is a pre-release until prod's smoke test passes.
+- **Prod rolls back** when its smoke test fails: by itself, re-testing the old version, or, once the factory has its own GitHub identity, as a pull request for you to approve.
+- **A watcher** (`platform/scripts/watch.sh install`) finishes a production merge when no session is running: it tags, smoke-tests, records, and rolls back without an agent.
 
 See the `platform` skill for the details and the commands that show what runs where.
 
@@ -99,11 +100,22 @@ The tag-based workflow of eshop-infra: one `release/<major>.x` branch per major 
 
 ## Safety
 
-- **The guard hook** (`.claude/hooks/guard.py`) knows a factory agent from your session by the `agent_type` Claude Code gives subagents. Factory agents write only in their product clone, `learnings/`, and temp dirs; they cannot push, open or merge pull requests, tag, release, change repo settings, touch the cluster, or run the conductor's scripts. In your session, a push, merge, release, or `kubectl apply` on a factory product is refused unless it goes through the scripts, which carry the gate, the pull request, and the smoke test.
-- **Everything is reviewable on GitHub**: issues, pull requests with CI, the decision log, Deployments, and the fleet repo's history of every promotion and rollback.
-- **Limits** in `factory.toml`: attempts per stage, verify cycles, CI and deploy timeouts.
+- **Who approves.** Only an approver's merges and slash comments count at a checkpoint (`approvers` in `factory.toml`, default you). Give the factory its own GitHub account ([docs/BOT-SETUP.md](docs/BOT-SETUP.md)) and approval becomes something GitHub enforces: the brief, the spec, the security review, and prod pins cannot merge without your review. Until then the factory acts as you, and `bot.sh status` says so.
+- **The guard hook** (`.claude/hooks/guard.py`) knows a factory agent by the `agent_type` Claude Code gives subagents. Factory agents write only in their product clone, `learnings/`, and temp dirs. They cannot push, open, comment on, review, or merge pull requests, tag, release, change repo settings, touch the cluster, handle tokens, reach a repository that is not a factory product, write the factory's own files, or start any agent but the review seats. In your own session, a merge goes through `land.sh`, which never merges a checkpoint.
+- **Agent-written scripts run without your credentials.** A product's `check.sh` and smoke test run with an empty home and environment (no `gh` login, no git credentials, no kubeconfig) and a deadline.
+- **Brakes are code**: attempts per stage, a run budget per product, a stage timeout, one conductor per product (`attempt.sh`, `timer.sh`, `lock.sh`; limits in `factory.toml`).
+- **Everything is reviewable on GitHub**: issues, pull requests with CI, the review record of every ticket, the decision log, Deployments, and the fleet repo's history of every promotion and rollback.
 
-The hook is a brake, not a sandbox. Code a run writes and executes is not inspected. Each stage is a full agent session and costs accordingly; a small product is dozens of runs.
+The hook is a brake, not a sandbox: it matches commands by pattern, and an agent's own shell is not confined. Each stage is a full agent session and costs accordingly; a small product is dozens of runs.
+
+## Testing the factory itself
+
+```bash
+bash tests/run.sh            # the scripts, against a fake gh and local bare remotes
+python3 tests/guard_test.py  # the guard's allow and deny cases
+```
+
+CI runs both on every pull request (`.github/workflows/ci.yml`).
 
 ## Adding and changing skills
 
@@ -114,11 +126,14 @@ Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill a
 ```
 factory.toml               work dir, GitHub owner, limits, cluster and fleet settings
 CLAUDE.md                  rules every run follows
-.claude/skills/factory/    the conductor and its scripts: provision, branch, gate, land, release
-.claude/skills/platform/   production: bootstrap, onboard, promote (Flux, Rancher Desktop)
+.claude/skills/factory/    the conductor and its scripts: provision, branch, gate, land, checkpoint,
+                           release, forward-port, attempt, lock, timer
+.claude/skills/platform/   production: bootstrap, onboard, promote, watch, bot (Flux, Rancher Desktop)
 .claude/skills/            stage skills and discipline skills
 .claude/agents/            stage-runner, reviewer, cold-reader, adversary, security-architect
 .claude/hooks/guard.py     the brake
+tests/                     the factory's own tests (fake gh, bare remotes)
+docs/BOT-SETUP.md          give the factory its own GitHub identity
 ideas/                     TEMPLATE.md; inbox/ for idea files
 learnings/                 what each product taught the factory
 vendor/                    upstream skills, unmodified, with their licenses

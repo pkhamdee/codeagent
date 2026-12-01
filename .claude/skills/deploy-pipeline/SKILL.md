@@ -40,7 +40,7 @@ deploy/overlays/qa/     kustomization.yaml, namespace.yaml
 deploy/overlays/prod/   kustomization.yaml, namespace.yaml
 ```
 
-- **Image**: `image: <slug>` with no tag and `imagePullPolicy: Never`. Flux sets the tag at promotion. Never write a tag yourself.
+- **Image**: `image: <slug>`, with no registry and no tag, and `imagePullPolicy: IfNotPresent`. At promotion Flux points it at the cluster's registry and pins the exact digest built from the commit. Never write a registry, a tag, or a digest yourself.
 - **Namespace**: each overlay sets `namespace: <slug>-<env>` and creates that Namespace.
 - **Ingress**: `ingressClassName: traefik`, host `<slug>-dev.localhost`, `<slug>-qa.localhost`, `<slug>.localhost` for prod, path `/`.
 - **Probes**: readiness and liveness on the health endpoint. Requests and memory limits on every container. `securityContext`: non-root, no privilege escalation, read-only root filesystem where the app allows it.

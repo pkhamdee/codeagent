@@ -43,9 +43,13 @@ git_net() {
 # deleted. With a bot, files listed in CODEOWNERS also need the owner's approving review, which
 # is what makes a checkpoint an approval GitHub enforces.
 protect_repo() {
-  local repo=$1 co=false body id; have_bot && co=true
+  local repo=$1 co=false bypass="[]" body id
+  # With a bot: code owner review is required, and only a repository admin (the owner, never the
+  # bot, which has write access) may bypass it, for their own setup pull requests.
+  if have_bot; then co=true; bypass='[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]'; fi
   body=$(cat <<JSON
 {"name":"Protect main","target":"branch","enforcement":"active",
+ "bypass_actors":$bypass,
  "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
  "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
   {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":true,
@@ -94,9 +98,10 @@ scrubbed() {
   # A home of its own that persists per product, so package caches survive between runs.
   if [ -d "$dir/.factory" ]; then home="$dir/.factory/out/home"; mkdir -p "$home"; else home=$(mktemp -d); fi
   ( cd "$dir" && env -i HOME="$home" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}" \
-      DOCKER_HOST="$(cfg docker_host "")" CI=1 "$@" )
+      DOCKER_HOST="$(docker_host)" CI=1 "$@" )
 }
 
+docker_host() { local d; d=$(cfg docker_host "unix://~/.rd/docker.sock"); echo "${d/\~/$HOME}"; }
 work_dir() { local d; d=$(cfg work_dir "~/repos/factory-work"); echo "${d/#\~/$HOME}"; }
 
 owner() {

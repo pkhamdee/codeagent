@@ -8,8 +8,8 @@ set -euo pipefail
 
 idea=${1:?usage: provision.sh <idea.md>}
 as_owner   # creating a repository, its labels and its rulesets needs the owner
-DOCKER_HOST=$(cfg docker_host "") docker info >/dev/null 2>&1 \
-  || die "Docker is not reachable at $(cfg docker_host unset) (factory.toml docker_host). Start Rancher Desktop, then run again."
+DOCKER_HOST=$(docker_host) docker info >/dev/null 2>&1 \
+  || die "Docker is not reachable at $(docker_host) (factory.toml docker_host). Start Rancher Desktop, then run again."
 [ -f "$idea" ] || die "no idea file at $idea"
 front() { sed -n '/^---$/,/^---$/p' "$idea" | sed -n "s/^$1:[[:space:]]*//p" | head -1 | sed 's/^"//; s/"$//'; }
 title=$(front title); [ -n "$title" ] || title=$(basename "$idea" .md)

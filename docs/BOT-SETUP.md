@@ -39,7 +39,8 @@ With a bot account, a checkpoint becomes an approval GitHub enforces:
 ## What changes for you
 
 - **Approving a checkpoint**: review the pull request, click **Approve**, then **Merge**. `/revise <notes>`, `/accept-risk <reason>`, `/reject <notes>`, and closing work as before. Inline review comments on the Files tab are passed to the stage along with a `/revise`.
-- **A prod rollback needs you.** The factory cannot change a prod pin alone any more, so when a release fails its prod smoke test it opens the rollback as a pull request and tells you. Approve and merge it to roll back. (Without a bot, the factory rolls back by itself.)
+- **A prod rollback needs you.** The factory cannot change a prod pin alone any more, so when a release fails its prod smoke test it opens the rollback as a pull request (`ROLLBACK NEEDS APPROVAL`) and tells you. Approve and merge it to roll back. (Without a bot, the factory rolls back by itself.)
+- **Your own setup pull requests still merge.** The ruleset lets a repository admin (you, never the bot) bypass the code owner review for pull requests you author, such as onboarding a product to the fleet.
 - **A ticket that edits the brief, the spec, or the security review cannot merge** without your review. Builders are told not to; if one must, you will see it.
 
 ## Stronger still
@@ -49,4 +50,4 @@ With a bot account, a checkpoint becomes an approval GitHub enforces:
 
 ## Not verified yet
 
-This path was written without a second account to test against. The parts that only a real bot can prove: the invitation being accepted through the API, "require code owner review" blocking the bot's merge of a checkpoint pull request while allowing its ticket merges, and pushes authenticating as the bot. Run `bot.sh status` and the first checkpoint with that in mind.
+This path was written without a second account to test against. The parts that only a real bot can prove: the invitation being accepted through the API, "require code owner review" blocking the bot's merge of a checkpoint pull request while allowing its ticket merges, the admin bypass for your own setup pull requests, and pushes authenticating as the bot. Run `bot.sh status` and the first checkpoint with that in mind.

@@ -37,7 +37,12 @@ lock_stale_min = 120
 # The fleet repo is what Flux syncs; promotion PRs change the pins in it.
 fleet_repo = "factory-fleet"
 kube_context = "rancher-desktop"
-# Rancher Desktop's Docker engine. k3s runs on it, so images built here need no registry.
-docker_host = "unix:///Users/pongsak/.rd/docker.sock"
+# Rancher Desktop's Docker engine, which k3s also runs on.
+docker_host = "unix://~/.rd/docker.sock"
 # How long to wait for Flux to apply a promotion and the rollout to finish.
 deploy_timeout_min = 10
+# How long a product's deploy/smoke.sh may run.
+smoke_timeout_min = 5
+# The image registry inside the cluster (a NodePort on the node, which Docker trusts as localhost).
+# Images are pushed once per commit and every environment pins a digest.
+registry = "localhost:30500"

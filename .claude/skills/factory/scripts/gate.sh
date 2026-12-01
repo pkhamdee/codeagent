@@ -137,8 +137,10 @@ deploy)
     slug=$(basename "$clone")
     grep -qE "^[[:space:]]*namespace: $slug-$env\$" /tmp/factory-$$-$env.yaml \
       || fail "deploy/overlays/$env does not put its objects in namespace $slug-$env"
-    grep -q "imagePullPolicy: Never" /tmp/factory-$$-$env.yaml \
-      || fail "deploy/overlays/$env: containers must use imagePullPolicy: Never (images are built on the cluster's Docker engine)"
+    grep -qE "imagePullPolicy: (IfNotPresent|Never)" /tmp/factory-$$-$env.yaml \
+      || fail "deploy/overlays/$env: containers must set imagePullPolicy: IfNotPresent (the image is pinned by digest from the cluster's registry)"
+    grep -qE "^[[:space:]]*image: $slug\$" /tmp/factory-$$-$env.yaml \
+      || fail "deploy/overlays/$env: the product's container must use 'image: $slug' with no registry and no tag (Flux sets both at promotion)"
     rm -f /tmp/factory-$$-$env.yaml
   done
   grep -qE '^## Rollback' "$clone/docs/deployment.md" || fail "docs/deployment.md needs a '## Rollback' section"
