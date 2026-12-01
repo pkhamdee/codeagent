@@ -75,6 +75,8 @@ make the repository public. Give exact commands.
 
 The first line must be `# <Title> vX.Y.Z`. The conductor reads the version from it and uses the first line as the GitHub Release title. Write the rest for a GitHub Release page: issue and PR numbers as `#<n>` link themselves.
 
+State environment facts as of this run, and name the later check that settles each one (for example: "QA: settled by the release candidate's smoke test, which the conductor shows at checkpoint 4"). If prod has never run this product, say so as the first item: there is no rollback target, so a failed prod smoke test leaves the release serving until a fix-forward. Every human direction in your prompt's Carried forward lines is checked against what was built, and any departure is an Attention item.
+
 Build the Attention section from the whole of `.factory/decisions.tsv`, not from memory. Then start the `cold-reader` agent on `decisions.tsv` and `RELEASE.md` and ask what a casual skim would miss. Add what it finds.
 
 ## 6. Commit

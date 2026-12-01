@@ -7,6 +7,8 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 idea=${1:?usage: provision.sh <idea.md>}
+DOCKER_HOST=$(cfg docker_host "") docker info >/dev/null 2>&1 \
+  || die "Docker is not reachable at $(cfg docker_host unset) (factory.toml docker_host). Start Rancher Desktop, then run again."
 [ -f "$idea" ] || die "no idea file at $idea"
 front() { sed -n '/^---$/,/^---$/p' "$idea" | sed -n "s/^$1:[[:space:]]*//p" | head -1 | sed 's/^"//; s/"$//'; }
 title=$(front title); [ -n "$title" ] || title=$(basename "$idea" .md)
@@ -21,6 +23,9 @@ labels() {
            "factory:building|fbca04|A factory run is building this ticket now" \
            "factory:built|0e8a16|Built, reviewed, and green; the conductor lands it" \
            "factory:gave-up|b60205|The factory gave up on this ticket; needs a human" \
+           "factory:qa|e99695|Filed by the conductor for a failure a release candidate showed in QA" \
+           "factory:review|e99695|Filed from the human's notes when production was rejected" \
+           "factory:checkpoint|d93f0b|Waiting for the human: merge to approve, /revise to change, close to stop" \
            "ready-for-agent|c2e0c6|Fully specified, ready for an AFK agent"; do
     IFS='|' read -r n c d <<< "$l"
     gh label create "$n" -R "$repo" --color "$c" --description "$d" --force >/dev/null 2>&1 || true

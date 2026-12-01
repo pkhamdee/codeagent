@@ -94,10 +94,12 @@ for pat, what in always:
         deny(f"{what} is never allowed here. Find another way, or stop and say why.")
 
 SCRIPTS = r"\.claude/skills/(factory|platform)/scripts/(\w+)\.sh"
+# Running a script: at the start of a command, or after bash/sh/exec. Reading or grepping one is fine.
+RUNS = r"(?:^|[;&|(]\s*|\b(?:bash|sh|zsh|exec|source|\.)\s+)\S*" + SCRIPTS
 
 if confined:
-    for m in re.finditer(SCRIPTS, cmd):
-        if m.group(2) != "gate":
+    for m in re.finditer(RUNS, cmd):
+        if m.group(2) not in ("gate", "checkpoint"):
             deny(f"{m.group(2)}.sh belongs to the conductor. Commit on your branch and hand back; "
                  "the conductor lands, releases, and promotes.")
     rules = [
@@ -112,6 +114,7 @@ if confined:
         (r"\bflux\s+(reconcile|suspend|resume|create|delete|bootstrap|install|uninstall)\b", "driving Flux"),
         (r"\bhelm\s+(install|upgrade|uninstall|rollback)\b", "changing Helm releases"),
         (r"\bdocker\s+(push|login)\b", "pushing images"),
+        (r"\b(pkill|killall)\b", "killing processes by name (stop only the PIDs you started: save $! and kill that)"),
         (r"\b(terraform|pulumi)\s+(apply|destroy|up)\b", "infrastructure changes"),
         (r"\b(vercel|netlify|flyctl|fly|wrangler|firebase|railway|heroku)\b[^;&|]*\b(deploy|publish|--prod|up)\b", "deploying"),
     ]
@@ -122,7 +125,7 @@ if confined:
 
 # Main session: changes that reach GitHub or the cluster for a product or the fleet go through
 # the scripts, which carry the gate, the pull request, and the smoke test.
-if re.search(SCRIPTS, cmd):
+if re.search(RUNS, cmd):
     sys.exit(0)
 touches_factory = str(WORK) in cmd or str(WORK).replace(str(Path.home()), "~") in cmd \
     or inside(Path(call.get("cwd") or os.getcwd()).resolve(), WORK)

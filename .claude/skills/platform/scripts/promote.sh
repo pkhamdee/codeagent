@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# promote.sh <clone> <env> [target]
+# promote.sh <clone> <env> [target] [--open --body <file> | --after-merge]
 #   env dev:  target is a commit on main (default: main's head)
 #   env qa:   target is a release candidate tag, vX.Y.Z-rc.N
-#   env prod: target is a release tag, vX.Y.Z
+#   env prod: two steps around the human's approval (checkpoint 4):
+#     promote.sh <clone> prod vX.Y.Z-rc.N --open --body <file>
+#         opens the fleet pull request that pins prod to the candidate's commit and image,
+#         labelled factory:checkpoint, and does NOT merge it. Prints the PR's number. The
+#         human's merge is the production approval; Flux deploys it.
+#     promote.sh <clone> prod vX.Y.Z --after-merge
+#         after the merge (and release.sh final): waits for Flux, smoke-tests, records the
+#         Deployment, and rolls back to the previous pin if the smoke test fails.
 #
 # Build once, promote everywhere: the image <slug>:<sha12> is built from the target's commit on
 # Rancher Desktop's Docker engine (k3s runs on it, so no registry) only if it does not exist yet.
@@ -13,7 +20,11 @@
 set -uo pipefail
 . "$(dirname "$0")/../../factory/scripts/lib.sh"
 
-clone=${1:?usage: promote.sh <clone> <env> [target]}; env=${2:?usage}; target=${3:-}
+clone=${1:?usage: promote.sh <clone> <env> [target] [--open --body <file> | --after-merge]}; env=${2:?usage}; target=${3:-}
+mode=""; pr_body=""; shift 2; [ $# -gt 0 ] && shift
+while [ $# -gt 0 ]; do
+  case "$1" in --open) mode=open; shift ;; --after-merge) mode=after; shift ;; --body) pr_body=$2; shift 2 ;; *) die "unknown argument $1" ;; esac
+done
 repo=$(repo_of "$clone"); slug=$(basename "$clone"); fc="$(work_dir)/_fleet"
 f="$fc/clusters/local/$slug.yaml"
 export DOCKER_HOST=$(cfg docker_host unix://$HOME/.rd/docker.sock)
@@ -21,7 +32,12 @@ timeout_s=$(( $(cfg deploy_timeout_min 10) * 60 ))
 case "$env" in
   dev)  [ -n "$target" ] || target=origin/$(default_branch "$clone"); host="$slug-dev.localhost" ;;
   qa)   echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' || die "qa takes a release candidate tag vX.Y.Z-rc.N"; host="$slug-qa.localhost" ;;
-  prod) echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "prod takes a release tag vX.Y.Z"; host="$slug.localhost" ;;
+  prod) host="$slug.localhost"
+        case "$mode" in
+          open)  echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' || die "prod --open takes the candidate QA passed, vX.Y.Z-rc.N" ;;
+          after) echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "prod --after-merge takes the release tag vX.Y.Z" ;;
+          *) die "prod is promoted in two steps: --open (a checkpoint PR for the human) then --after-merge" ;;
+        esac ;;
   *) die "env must be dev, qa, or prod" ;;
 esac
 [ -f "$f" ] || die "$slug is not onboarded (no $f). Run platform/scripts/onboard.sh $clone"
@@ -92,8 +108,30 @@ smoke() { # smoke <sha>
 }
 
 err=""; out=""
-previous=$(current); prev_tag=$(sed -nE "s|^ *newTag: \"([^\"]*)\" # pin: $env image$|\1|p" "$f" | head -1)
-err=$(land_pin "$sha" "$tag" "$slug: deploy $target to $env") || { record failure "promotion PR failed"; echo "$err"; exit 1; }
+git -C "$fc" fetch -q origin; git -C "$fc" checkout -q main 2>/dev/null; git -C "$fc" reset -q --hard origin/main
+if [ "$mode" = open ]; then
+  [ -f "$pr_body" ] || die "prod --open needs --body <file>: the release's Attention section and the QA result"
+  br="promote/$slug-prod-$tag"
+  git -C "$fc" checkout -q -B "$br" origin/main
+  pin "$sha" "$tag" false
+  [ -z "$(dirty "$fc")" ] && die "prod is already pinned to $tag"
+  commit_all "$fc" "$slug: deploy ${target%-rc.*} to prod"
+  pr=$(land "$fc" "$br" "⏸ Checkpoint 4: deploy $slug ${target%-rc.*} to production" "$pr_body" --checkpoint) \
+    || { git -C "$fc" checkout -q main; die "could not open the production pull request: $pr"; }
+  git -C "$fc" checkout -q main
+  echo "CHECKPOINT $(repo_of "$fc")#$pr"; exit 0
+fi
+# The pin before this promotion, for rollback. After a human-merged prod PR, it is the pin
+# that PR replaced, read from the fleet history.
+if [ "$mode" = after ]; then
+  prior=$(git -C "$fc" log -2 --format=%H -- "clusters/local/$slug.yaml" | tail -1)
+  previous=$(git -C "$fc" show "$prior:clusters/local/$slug.yaml" | sed -nE "s|^ *commit: \"([0-9a-f]+)\" # pin: $env ref$|\1|p" | head -1)
+  prev_tag=$(git -C "$fc" show "$prior:clusters/local/$slug.yaml" | sed -nE "s|^ *newTag: \"([^\"]*)\" # pin: $env image$|\1|p" | head -1)
+  [ "$(current)" = "$sha" ] || die "prod's pin on the fleet's main is $(current), not $sha. Has the human merged the production PR?"
+else
+  previous=$(current); prev_tag=$(sed -nE "s|^ *newTag: \"([^\"]*)\" # pin: $env image$|\1|p" "$f" | head -1)
+  err=$(land_pin "$sha" "$tag" "$slug: deploy $target to $env") || { record failure "promotion PR failed"; echo "$err"; exit 1; }
+fi
 if err=$(wait_live "$sha") && out=$(smoke "$sha"); then
   record success "$target live, smoke test passed"
   echo "$out"; echo "LIVE $env $target ($sha) at $url"; exit 0
@@ -105,5 +143,7 @@ if [ "$env" = prod ] && [ -n "$previous" ] && [ "$previous" != 00000000000000000
   land_pin "$previous" "$prev_tag" "$slug: roll prod back to $previous ($target failed)" >/dev/null \
     && wait_live "$previous" >/dev/null && sha=$previous && record success "rolled back from $target" \
     && echo "ROLLED BACK prod to $previous" || echo "ROLLBACK FAILED: prod needs a human now"
+elif [ "$env" = prod ]; then
+  echo "NO ROLLBACK TARGET: this was prod's first release, so the failed version is still serving. Fix forward."
 fi
 echo "FAILED $env $target"; exit 1

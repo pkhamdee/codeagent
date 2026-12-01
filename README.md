@@ -1,6 +1,6 @@
 # codeagent
 
-Type an idea. Get a GitHub repository with an issue per ticket and a reviewed pull request per change, a threat model before any code, a verified product, and that product running in dev, QA, and production on your local Kubernetes, promoted by pull request and smoke-tested at every step. You approve four things along the way.
+Type an idea. Get a GitHub repository with an issue per ticket and a reviewed pull request per change, a threat model before any code, a verified product, and that product running in dev, QA, and production on your local Kubernetes, promoted by pull request and smoke-tested at every step. You approve four things along the way, by merging pull requests.
 
 codeagent is a software factory built from Claude Code skills. Its skills are blended from [pstack](https://github.com/cursor/plugins/tree/main/pstack), [superpowers](https://github.com/obra/superpowers), [mattpocock/skills](https://github.com/mattpocock/skills), and [software-factory-agent](https://github.com/pkhamdee/software-factory-agent). Its repository and release workflow follow eshop-infra's. [docs/SKILL-MAP.md](docs/SKILL-MAP.md) says what came from where.
 
@@ -21,9 +21,9 @@ Requirements: Claude Code; `git`; `gh` 2.94+ logged in with `repo` and `workflow
 
 ```
 /factory "<idea>"
-  frame ─► ⏸1 brief ─► spec ─► ⏸2 spec ─► security review ─► ⏸3 security ─► tickets
+  frame ─► ⏸1 brief PR ─► spec ─► ⏸2 spec PR ─► security review ─► ⏸3 security PR ─► tickets
   ─► build, one ticket at a time ─► verify ─┬─► deploy ─► dev ─► ship ─► release candidate ─► QA
-              ▲                             │                                       ─► ⏸4 production ─► prod ─► retro
+              ▲                             │                                       ─► ⏸4 prod PR (fleet) ─► prod ─► retro
               └──── failures, as issues ────┘
 ```
 
@@ -42,18 +42,28 @@ The `factory` skill is the conductor. It runs in your Claude Code session and do
 | ship | `ship-release` | README, CHANGELOG, `RELEASE.md` with the Attention section you read at checkpoint 4 |
 | retro | `retro` | `learnings/<slug>.md`: proposals to improve the factory |
 
-## Your four checkpoints
+## Your four checkpoints are pull requests
 
-Modeled on software-factory-agent. The conductor stops and asks; nothing moves until you answer.
+Modeled on software-factory-agent's checkpoints, but you answer on GitHub, from anywhere, and the answer stays on the record. At each checkpoint the conductor opens a pull request labelled `factory:checkpoint`, links it, and waits. It never merges one itself.
 
-| # | When | You decide |
+| # | The pull request | It shows you |
 | --- | --- | --- |
-| 1 | after frame | Is this the right product? Approve the brief, or revise it with notes. |
-| 2 | after spec | Is the design right? Approve the spec, or revise it. |
-| 3 | after the security review | A CRITICAL finding: revise the spec, or accept the risk with a reason. Otherwise proceed with the mandatory controls. |
-| 4 | after QA passed | Read the release's Attention section and QA. Approve production, or reject with notes (they become tickets). |
+| 1 | `⏸ Checkpoint 1: brief` in the product repo | the why, the first release, the Done predicates, the assumptions marked for your eyes |
+| 2 | `⏸ Checkpoint 2: spec` | the design, the decisions you might argue with, the UX, the open rulings |
+| 3 | `⏸ Checkpoint 3: security review` | the verdict, each finding, the required controls, the advisories (not built unless you ask) |
+| 4 | `⏸ Checkpoint 4: deploy <app> vX.Y.Z to production` in the **fleet** repo | the release note's Attention section, what QA settled, the QA result, the rollback target |
 
-Between checkpoints the runs decide for themselves and log each ruling, so the release note can list them for you.
+How you answer (you are the PRs' author, so GitHub's Approve and Request changes buttons are not available to you):
+
+- **Approve: merge the pull request.** At checkpoint 4 the merge is the production deploy: Flux applies it, then the factory tags the release and smoke-tests prod.
+- **Revise: comment `/revise <your notes>`.** The stage runs again with your notes, word for word, and pushes the new version to the same pull request.
+- **Accept a critical security risk: comment `/accept-risk <reason>`,** then merge.
+- **Reject production: comment `/reject <your notes>`,** then close. Your notes become ticket issues, and the product comes back through build, verify, and QA.
+- **Stop: close the pull request.**
+
+Your words are recorded verbatim and carried into every later stage's prompt (`carry` in the conductor's library), so a later stage cannot drift from what you said. Between checkpoints the runs decide for themselves and log each ruling; the release note's Attention section collects them for checkpoint 4.
+
+If the conductor's session ends while it waits, `/factory <slug>` resumes from the open pull request.
 
 ## Production on your laptop
 

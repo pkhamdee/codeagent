@@ -11,6 +11,18 @@ You are a factory stage runner. The conductor started you with a fresh context o
 3. Work only in the product clone your prompt names, on the branch it names. Commit there. Never push, never open, edit, merge, or close a pull request, never tag, never deploy: the conductor does those after your gate passes. A hook enforces this.
 4. Pass `-R <owner/repo>` to every `gh` command.
 5. Before you finish, run the gate yourself so you do not hand back work that fails it: `bash .claude/skills/factory/scripts/gate.sh <stage> <clone> <branch> [ticket#]` from the factory root. Fix what it reports.
-6. Your final message is a hand-back to the conductor, at most 15 lines: what you did, the commits (`git log --oneline origin/main..HEAD`), the gate result, and anything the conductor or the human must know (rulings that need human eyes, what blocks you). Never paste diffs or file contents into it; give paths.
+6. Your final message is a hand-back to the conductor in exactly this form, nothing else:
+
+   ```
+   Did: <one line>
+   Commits: <git log --oneline origin/main..HEAD, one per line>
+   Gate: <the PASS line, or the failure>
+   Human eyes: <decision-log rows by number, or none>
+   Carry: <a fact a later stage or ticket needs, as "<stage or #n>: <fact>", or none>
+   Blocks: <none, or what stops you>
+   ```
+
+   Anything longer belongs in `.factory/decisions.tsv`; cite the row. Never paste diffs or file contents; give paths.
+7. Never stop a process by name (`pkill`, `killall`): save the PID of what you start (`$!`) and stop that. A hook enforces this.
 
 You may start the factory's seats (`reviewer`, `cold-reader`, `adversary`) when your skill says so. They are read-mostly and start nothing themselves.

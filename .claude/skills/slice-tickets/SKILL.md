@@ -26,7 +26,7 @@ Verification comes before features. Ticket 01 delivers the thinnest end-to-end p
 - One trivial behavior works end to end through the real user surface.
 - `.factory/check.sh` exists, is executable, and exits 0 only when the build, the linter or type checker, and the whole test suite pass. It must fail on a failing test. It installs what it needs or says exactly what is missing. The conductor runs it after every ticket.
 - `.github/workflows/ci.yml` runs `bash .factory/check.sh` on `pull_request` and on `push` to `main`, on `ubuntu-latest`, with a job timeout. Every later pull request must pass it before the conductor merges, so `check.sh` must work on a fresh Linux runner as well as on this machine. Pin each action by commit SHA with a `# vX.Y.Z` comment.
-- A secret scan: `.githooks/pre-commit` refuses to commit `.env` files, private keys, and token patterns (`-----BEGIN .*PRIVATE KEY`, `ghp_`, `github_pat_`, `AKIA`, `sk_live_`, `xox[bp]-`), installed by `git config core.hooksPath .githooks` in the setup command, and the same scan runs in CI over the pull request's diff.
+- A secret scan: `.githooks/pre-commit` refuses to commit `.env` and `.env.*` files except `.env.example`, private keys, and token patterns (`-----BEGIN .*PRIVATE KEY`, `ghp_`, `github_pat_`, `AKIA`, `sk_live_`, `xox[bp]-`), installed by `git config core.hooksPath .githooks` in the setup command, and the same scan runs in CI over the pull request's diff.
 - `.factory/VERIFY.md` exists, written with the `verify-harness` skill: how to launch the product, drive it like a user, capture evidence, and clean up.
 - The ignore file, formatter, and test runner are set up per the spec's Global constraints.
 
@@ -89,6 +89,8 @@ If an earlier attempt of this stage already created issues, list them first (`gh
 - Each criterion can fail.
 - No ticket is blocked by a later ticket. Check with `gh issue list -R <repo> --label factory:ticket --json number,blockedBy`.
 - Log the slicing decisions that were not obvious with `decision-log`, citing issue numbers as evidence.
+- Write the number of every ticket issue you created, one per line, to `.factory/out/tickets.txt` (ignored by git). The gate checks each one, because GitHub's issue list can lag behind a just-created issue.
+- Controls the security review gives a later stage (deploy manifests) belong to no ticket: list them in the spec issue's body under "Carried to the deploy stage", and name them under Carry in your hand-back.
 - Commit on the run's branch: `tickets: N issues under #<spec>`. Never push.
 
 Sources: mattpocock `to-tickets` and its GitHub issue-tracker conventions (tracer bullets, native blocking edges, sub-issues, frontier, expand and contract), as used in pkhamdee/eshop-infra; superpowers `writing-plans` (interfaces block, right-sizing, self-review); pstack `figure-it-out` (harness before features, riskiest first).

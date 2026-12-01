@@ -54,6 +54,16 @@ commit_all() {
     || git -C "$1" -c user.name=factory -c user.email=factory@localhost commit -q -m "$2"
 }
 
+# carry <clone> <target>: what every later run must be told. Prints each human direction
+# (ledger direction.*, recorded verbatim at checkpoints) and each fact carried to this target
+# (ledger carry.<target>.*, where target is a stage name or a ticket number).
+carry() {
+  local f="$1/.factory/ledger"; [ -f "$f" ] || return 0
+  sed -n "s/^direction\.\([^=]*\)=/Human direction at checkpoint \1: /p" "$f"
+  sed -n "s/^carry\.$2\.[^=]*=/Carried fact: /p" "$f"
+  sed -n "s/^carry\.all\.[^=]*=/Carried fact: /p" "$f"
+}
+
 # ledger <clone> get <key> | set <key> <value> | show
 # The conductor's own record of where a product stands. Local, not committed.
 ledger() {
@@ -100,10 +110,13 @@ wait_checks() {
   done
 }
 
-# land <clone> <branch> <title> <body-file>: push, open or update the PR, wait for CI, merge,
-# and bring local main up to date. Returns 0 when merged or when there is nothing to land.
+# land <clone> <branch> <title> <body-file> [--checkpoint]: push, open or update the PR, wait
+# for CI, merge, and bring local main up to date. Returns 0 when merged or nothing to land.
+# With --checkpoint the PR is labelled factory:checkpoint and left open for the human, whose
+# merge is the approval; it prints the PR number once CI is green. A checkpoint PR is never
+# merged by the factory, with or without the flag.
 land() {
-  local clone=$1 branch=$2 title=$3 body=$4 repo main pr url err
+  local clone=$1 branch=$2 title=$3 body=$4 mode=${5:-} repo main pr url err
   repo=$(repo_of "$clone"); main=$(default_branch "$clone")
   git -C "$clone" fetch -q --prune origin
   [ "$(ahead "$clone" "$branch")" = 0 ] && { info "nothing to land on $branch"; return 0; }
@@ -117,8 +130,16 @@ land() {
       || { echo "could not open a pull request for $branch"; return 1; }
     pr=${url##*/}
   fi
+  if [ "$mode" = --checkpoint ]; then
+    gh label create factory:checkpoint -R "$repo" --color d93f0b --description "Waiting for the human: merge to approve, /revise to change, close to stop" --force >/dev/null 2>&1 || true
+    gh pr edit "$pr" -R "$repo" --add-label factory:checkpoint >/dev/null
+  fi
   info "pull request #$pr: waiting for checks"
   err=$(wait_checks "$repo" "$pr" "$branch" "$clone") || { echo "$err"; return 1; }
+  if [ "$mode" = --checkpoint ]; then info "checkpoint pull request #$pr is green and waits for the human"; echo "$pr"; return 0; fi
+  if gh pr view "$pr" -R "$repo" --json labels --jq '.labels[].name' | grep -qx factory:checkpoint; then
+    echo "pull request #$pr is a checkpoint: only the human merges it"; return 1
+  fi
   if ! gh pr merge "$pr" -R "$repo" "--$(cfg merge_method squash)" --delete-branch >/dev/null 2>&1; then
     [ "$(gh pr view "$pr" -R "$repo" --json state --jq .state)" = MERGED ] \
       || { echo "merging pull request #$pr failed"; return 1; }

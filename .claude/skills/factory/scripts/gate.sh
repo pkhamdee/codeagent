@@ -57,7 +57,19 @@ security)
   committed ;;
 tickets)
   spec=$(open_spec); [ -n "$spec" ] || fail "no open issue labelled factory:spec"
-  bad=$(tickets_json | jq -r --argjson spec "$spec" '
+  made="$fd/out/tickets.txt"
+  [ -s "$made" ] || fail ".factory/out/tickets.txt is missing: list the number of every ticket issue you created, one per line"
+  # GitHub's issue list can lag a few seconds behind a new issue: wait until every created one shows.
+  for try in 1 2 3 4; do
+    all=$(tickets_json); missing=""
+    for n in $(grep -oE '[0-9]+' "$made"); do
+      echo "$all" | jq -e --argjson n "$n" 'any(.[]; .number == $n)' >/dev/null || missing="$missing #$n"
+    done
+    [ -z "$missing" ] && break
+    [ $try -lt 4 ] && sleep 5
+  done
+  [ -z "$missing" ] || fail "tickets listed in .factory/out/tickets.txt are not factory:ticket issues:$missing"
+  bad=$(echo "$all" | jq -r --argjson spec "$spec" '
     [.[] | select(.state == "OPEN")] | sort_by(.number) as $t
     | ($t | map(.number)) as $nums
     | if ($t | length) == 0 then "no open issues labelled factory:ticket" else

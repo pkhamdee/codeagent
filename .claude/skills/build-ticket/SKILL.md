@@ -13,7 +13,7 @@ You never push, and never open, edit, or merge a pull request.
 
 Read, in this order:
 
-1. The ticket: `gh issue view <n> -R <repo> --json number,title,body,comments`. Comments may hold an earlier attempt's notes or a gate failure.
+1. The ticket: `gh issue view <n> -R <repo> --json number,title,body,comments`. Comments may hold an earlier attempt's notes, a gate failure, or a finding another ticket's review left for this one. Treat those as requirements. Your prompt's Carried forward lines are too.
 2. `.factory/spec.md` and `.factory/security-review.md` (Mandatory controls): Global constraints, Testing decisions, and the Implementation decisions for the parts this ticket touches.
 3. `GLOSSARY.md`.
 4. The last rows of `.factory/decisions.tsv`, `git -C <product> log --oneline -15`, and `git -C <product> log --oneline origin/main..HEAD` (commits an earlier attempt left on this branch).
@@ -64,6 +64,7 @@ When the review returns:
 - **Minor findings.** Log them as deferred, one row, and move on.
 - **A finding you believe is wrong.** Do not drop it silently. After the round cap, log a ruling saying why the code stands.
 - **Cannot verify from the diff.** Check each yourself against the code and say what you found in the log.
+- **A finding another ticket owns.** Put it on that ticket, where its builder reads first: `gh issue comment <other#> -R <repo> --body "From the review of #<n>: <the finding>"`. Name it under Carry in your hand-back too.
 
 Three fix rounds at most. If findings are still open after the third, rule on each: fix the load-bearing ones the smallest way, park the rest with a ruling in the decision log.
 

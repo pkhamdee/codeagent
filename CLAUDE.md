@@ -1,15 +1,15 @@
 # codeagent
 
-An idea-to-production software factory on Claude Code. You type `/factory "<idea>"`. The `factory` skill, the conductor, carries the idea through every stage in its own GitHub repository and then to the local Rancher Desktop cluster, stopping at four checkpoints for you.
+An idea-to-production software factory on Claude Code. You type `/factory "<idea>"`. The `factory` skill, the conductor, carries the idea through every stage in its own GitHub repository and then to the local Rancher Desktop cluster. At four checkpoints it opens a pull request and waits: you approve by merging it, revise with a `/revise <notes>` comment, or stop by closing it.
 
 ```
-frame ─► ⏸ brief ─► spec ─► ⏸ spec ─► security ─► ⏸ security ─► tickets ─► build (one run per ticket)
-      ─► verify ─► deploy ─► dev ─► ship ─► release candidate ─► QA ─► ⏸ production ─► prod ─► retro
+frame ─► ⏸ brief PR ─► spec ─► ⏸ spec PR ─► security ─► ⏸ security PR ─► tickets ─► build (one run per ticket)
+      ─► verify ─► deploy ─► dev ─► ship ─► release candidate ─► QA ─► ⏸ prod PR (fleet) ─► prod ─► retro
 ```
 
 ## Where things live
 
-- `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoints, and its scripts (`provision`, `branch`, `gate`, `land`, `release`). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
+- `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoint pull requests, and its scripts (`provision`, `branch`, `gate`, `land`, `checkpoint`, `release`). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
 - `.claude/skills/platform/` is production: Flux on Rancher Desktop synced from the private fleet repo (`factory.toml` `fleet_repo`), and its scripts (`bootstrap`, `onboard`, `promote`).
 - `.claude/skills/` also holds one skill per stage and the discipline skills they use. Most are blended from `vendor/`; `docs/SKILL-MAP.md` says what came from where.
 - `.claude/agents/`: `stage-runner` (runs one stage in a fresh context), and the seats `reviewer`, `cold-reader`, `adversary`, `security-architect`.
@@ -33,5 +33,5 @@ A factory run is a `stage-runner` (or a seat it starts) working for the conducto
 
 ## Rules for the main session
 
-- The conductor (you, following the `factory` skill) changes a product's GitHub repo, the fleet repo, or the cluster only through the scripts in `factory/scripts` and `platform/scripts`. The guard refuses a raw push, merge, release, or `kubectl apply` on a factory product.
+- The conductor (you, following the `factory` skill) changes a product's GitHub repo, the fleet repo, or the cluster only through the scripts in `factory/scripts` and `platform/scripts`, and never merges a `factory:checkpoint` pull request: that merge is the human's approval. The guard refuses a raw push, merge, release, or `kubectl apply` on a factory product.
 - To add or change a skill, use the `forge-skill` skill. A stage skill has a contract with the conductor: its case in `factory/scripts/gate.sh` and its row in the conductor's stage table. Change them together, and keep `docs/SKILL-MAP.md` current.
