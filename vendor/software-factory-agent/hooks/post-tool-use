@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+#
+# post-tool-use — logs Agent and Task tool calls to .claude/logs/agent-tasks.log
+#
+# Claude Code calls this after every tool use, passing a JSON event on stdin:
+#   { session_id, transcript_path, hook_event_name, tool_name, tool_input, tool_response }
+#
+# Requires: jq
+
+set -euo pipefail
+
+# Resolve log dir relative to the project root
+PROJECT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+LOG_DIR="$PROJECT_ROOT/.claude/logs"
+LOG_FILE="$LOG_DIR/agent-tasks.log"
+
+mkdir -p "$LOG_DIR"
+
+INPUT=$(cat)
+TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2>/dev/null)
+
+# Only log Agent and Task* tool calls
+case "$TOOL" in
+  Agent|TaskCreate|TaskUpdate|TaskStop|TaskGet) ;;
+  *) exit 0 ;;
+esac
+
+TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+SESSION=$(printf '%s' "$INPUT" | jq -r '.session_id // "unknown"')
+
+case "$TOOL" in
+  Agent)
+    SUBAGENT=$(printf '%s' "$INPUT" | jq -r '.tool_input.subagent_type // "general-purpose"')
+    DESC=$(printf '%s' "$INPUT" | jq -r '.tool_input.description // ""')
+    # tool_response is present after the agent returns; absent during invocation
+    if printf '%s' "$INPUT" | jq -e '.tool_response' > /dev/null 2>&1; then
+      STATUS="completed"
+    else
+      STATUS="invoked"
+    fi
+    printf '%s' "$INPUT" | jq -c \
+      --arg ts "$TS" --arg session "$SESSION" --arg status "$STATUS" \
+      '{ts: $ts, session: $session, tool: "Agent",
+        subagent: (.tool_input.subagent_type // "general-purpose"),
+        description: (.tool_input.description // ""),
+        status: $status}' >> "$LOG_FILE"
+    ;;
+  TaskCreate)
+    printf '%s' "$INPUT" | jq -c \
+      --arg ts "$TS" --arg session "$SESSION" \
+      '{ts: $ts, session: $session, tool: "TaskCreate",
+        description: (.tool_input.description // ""),
+        id: (.tool_response.id // null)}' >> "$LOG_FILE"
+    ;;
+  TaskUpdate)
+    printf '%s' "$INPUT" | jq -c \
+      --arg ts "$TS" --arg session "$SESSION" \
+      '{ts: $ts, session: $session, tool: "TaskUpdate",
+        id: (.tool_input.id // null),
+        status: (.tool_input.status // null),
+        output: (.tool_input.output // null)}' >> "$LOG_FILE"
+    ;;
+  TaskStop)
+    printf '%s' "$INPUT" | jq -c \
+      --arg ts "$TS" --arg session "$SESSION" \
+      '{ts: $ts, session: $session, tool: "TaskStop",
+        id: (.tool_input.id // null)}' >> "$LOG_FILE"
+    ;;
+  TaskGet)
+    printf '%s' "$INPUT" | jq -c \
+      --arg ts "$TS" --arg session "$SESSION" \
+      '{ts: $ts, session: $session, tool: "TaskGet",
+        id: (.tool_input.id // null)}' >> "$LOG_FILE"
+    ;;
+esac
+
+exit 0

@@ -1,11 +1,15 @@
 ---
 name: frame-idea
-description: Stage 1 of the factory. Turn a raw idea into a brief with a falsifiable definition of done, by interviewing the idea instead of the human. Use when the orchestrator starts a frame run, or when asked to frame an idea.
+description: Stage 1 of the factory. Turn a raw idea into a brief with a falsifiable definition of done, by interviewing the idea instead of the human. Use when the factory conductor starts a frame run, or when asked to frame an idea.
 ---
 
 # Frame the idea
 
-An idea is thinner than it feels. The human has left, so the interview they would have had with you happens here, on paper. You ask the questions, you answer them with your best recommendation, and you mark every answer that is yours so they can overrule it later.
+An idea is thinner than it feels. The interview the human would have had with you happens here, on paper. You ask the questions, you answer them with your best recommendation, and you mark every answer that is yours. The human reads the brief at the first checkpoint and approves it or sends it back with notes; write it so that takes five minutes.
+
+If your prompt carries Human direction (notes from that checkpoint), they outrank the idea. Apply them, and log one row per note.
+
+In feature mode, `.factory/research.md` maps the existing code. Read it first; its open questions are decisions for you to rule on.
 
 Output: `<product>/.factory/brief.md`, committed.
 
@@ -97,7 +101,7 @@ Approaches covers how it gets built at the level a user would care about: platfo
 - Read the brief as a builder who never saw the idea. Could they start a spec without asking you anything? Fix what they would ask.
 - Check that every Done predicate can fail.
 - Log the scope cut, the chosen approach, and each one-way-door assumption with the `decision-log` skill.
-- Commit in the product repo: `git -C <product> add -A && git -C <product> commit -m "frame: brief"`.
+- Commit on the run's branch: `git -C <product> add -A && git -C <product> commit -m "frame: brief"`.
 
 ## Stop the line when
 

@@ -1,13 +1,13 @@
 ---
 name: ship-release
-description: Stage 6 of the factory. Turn a verified product into a release, with docs a stranger can follow, a changelog, a version, and a release note that tells the human what to look at. The orchestrator then cuts release/N.x, tags it, and publishes the GitHub Release. Use when the orchestrator starts a ship run, or when asked to cut a release.
+description: Factory stage after deploy. Turn a verified, deployable product into a release: docs a stranger can follow, a changelog, a version, and a release note whose Attention section the human reads before approving production. The conductor then cuts a release candidate, promotes it to QA, and after the human approves, releases and promotes it to prod. Use when the factory conductor starts a ship run, or when asked to cut a release.
 ---
 
 # Ship the release
 
-The product is verified. Shipping makes it usable by someone who was not here, and reviewable by the human who was asleep. The release note is the first thing they read.
+The product is verified and running in dev. Shipping makes it usable by someone who was not here, and reviewable by the human who approves production. The release note is what they read at that checkpoint.
 
-You prepare the release on the run's branch. The orchestrator does the rest, after the gate passes: it merges your branch through a pull request, then (as in pkhamdee/eshop-infra's tag-based release workflow) cuts or updates `release/<major>.x` from `main`, pushes an annotated tag `vX.Y.Z` on it, and publishes a GitHub Release whose notes are `.factory/RELEASE.md`. You never push, tag, or create a release. Deploying and publishing packages are not part of a factory release: they go under "Left for you".
+You prepare the release on the run's branch. The conductor does the rest, after the gate passes, as in pkhamdee/eshop-infra's tag-based release workflow: it merges your branch, cuts `release/<major>.x` and a candidate tag `vX.Y.Z-rc.N`, promotes the candidate to QA and smoke-tests it, shows the human your Attention section, and only on their approval tags `vX.Y.Z` on the same commit, publishes the GitHub Release from `.factory/RELEASE.md`, and promotes it to prod. You never push, tag, release, or deploy.
 
 ## 1. Confirm the base
 
@@ -22,6 +22,7 @@ Use the `writing` skill. Write or tighten `README.md`:
 - Usage: each First release behavior with one real example.
 - Configuration and data: where state lives, and how to reset it.
 - Development: how to run `check.sh`, where the spec lives, that tickets are the repo's `factory:ticket` issues, and that every change lands on `main` by pull request from an `issue/<n>-<slug>` branch.
+- Deployment: the three environments and their URLs, and a pointer to `docs/deployment.md`.
 
 Then prove the quickstart. Clone your branch to a temp dir (`git clone -b <branch> <product> /tmp/ship-<slug>`) and run the commands exactly as written. Fix the README or the product until they work as written.
 
@@ -35,7 +36,7 @@ Write `CHANGELOG.md` with one entry for this version: what a user can now do, in
 
 Produce what the brief's Release target names: an installable package, a binary, a container image, a static build. Build it from a clean clone. Run it once. Record the command and where the artifact is. Do not commit build output.
 
-A file artifact meant for the GitHub Release (a zip of a static build, a binary, a tarball) goes in `.factory/out/assets/` in the product clone, which git ignores. The orchestrator uploads every file there to the release after it publishes it. Name each file with the version, like `<slug>-vX.Y.Z.zip`, and list it in the release note.
+A file artifact meant for the GitHub Release (a zip of a static build, a binary, a tarball) goes in `.factory/out/assets/` in the product clone, which git ignores. The conductor uploads every file there to the release after it publishes it. Name each file with the version, like `<slug>-vX.Y.Z.zip`, and list it in the release note.
 
 ## 5. Write the release note
 
@@ -64,12 +65,15 @@ What deserves the human's scrutiny, most important first:
 ## Not in this release
 The Later list from the brief.
 
+## Environments
+dev, QA, and prod URLs; the candidate QA runs; how to roll back (from docs/deployment.md).
+
 ## Left for you
-What the factory does not do: deploy, publish a package, add a license, set secrets,
+What the factory does not do: publish a package, add a license, provision secrets,
 make the repository public. Give exact commands.
 ```
 
-The first line must be `# <Title> vX.Y.Z`. The orchestrator reads the version from it and uses the first line as the GitHub Release title. Write the rest for a GitHub Release page: issue and PR numbers as `#<n>` link themselves.
+The first line must be `# <Title> vX.Y.Z`. The conductor reads the version from it and uses the first line as the GitHub Release title. Write the rest for a GitHub Release page: issue and PR numbers as `#<n>` link themselves.
 
 Build the Attention section from the whole of `.factory/decisions.tsv`, not from memory. Then start the `cold-reader` agent on `decisions.tsv` and `RELEASE.md` and ask what a casual skim would miss. Add what it finds.
 

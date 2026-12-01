@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refresh vendor/ from the three upstream repos. vendor/ is a reference shelf:
+# Refresh vendor/ from the four upstream repos. vendor/ is a reference shelf:
 # nothing in .claude/skills changes. Use `git diff vendor/` afterward to see what
 # moved upstream, then decide what to pull into the blended skills.
 set -euo pipefail
@@ -12,6 +12,7 @@ fetch() { git clone --depth 1 -q "https://github.com/$1.git" "$tmp/$2"; }
 fetch cursor/plugins pstack
 fetch obra/superpowers superpowers
 fetch mattpocock/skills mattpocock
+fetch pkhamdee/software-factory-agent sfa
 
 rsync -a --delete "${ex[@]}" "$tmp/pstack/pstack/skills" "$tmp/pstack/pstack/agents" "$root/vendor/pstack/"
 rsync -a --delete "${ex[@]}" "$tmp/pstack/pstack/docs/guide" "$root/vendor/pstack/docs/"
@@ -20,6 +21,9 @@ for r in superpowers mattpocock; do
   rsync -a --delete "${ex[@]}" "$tmp/$r/skills" "$root/vendor/$r/"
   cp "$tmp/$r/LICENSE" "$tmp/$r/README.md" "$root/vendor/$r/"
 done
+mkdir -p "$root/vendor/software-factory-agent"
+rsync -a --delete "${ex[@]}" --exclude logs "$tmp/sfa/.claude/agents" "$tmp/sfa/.claude/skills" "$tmp/sfa/.claude/hooks" "$root/vendor/software-factory-agent/"
+cp "$tmp/sfa/LICENSE" "$tmp/sfa/README.md" "$tmp/sfa/CLAUDE.md" "$root/vendor/software-factory-agent/"
 
 {
   echo "# Upstream versions"
@@ -31,5 +35,6 @@ done
   echo "| pstack | cursor/plugins (pstack/) | $(git -C "$tmp/pstack" rev-parse HEAD) |"
   echo "| superpowers | obra/superpowers | $(git -C "$tmp/superpowers" rev-parse HEAD) |"
   echo "| mattpocock | mattpocock/skills | $(git -C "$tmp/mattpocock" rev-parse HEAD) |"
+  echo "| software-factory-agent | pkhamdee/software-factory-agent | $(git -C "$tmp/sfa" rev-parse HEAD) |"
 } > "$root/vendor/VERSIONS.md"
 echo "vendor/ refreshed. Review with: git diff --stat vendor/"

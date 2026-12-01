@@ -1,17 +1,17 @@
 ---
 name: verify-product
-description: Stage 5 of the factory. Prove the finished product against the brief's done predicates by driving it like a user, then let adversaries try to break it, and file a GitHub issue for every proven failure. Use when the orchestrator starts a verify run, or when asked whether a product is really done.
+description: Stage 5 of the factory. Prove the finished product against the brief's done predicates by driving it like a user, then let adversaries try to break it, and file a GitHub issue for every proven failure. Use when the factory conductor starts a verify run, or when asked whether a product is really done.
 ---
 
 # Verify the product
 
 Every ticket passed its own gate. That proves the pieces. This stage proves the whole, on the real artifact, against what the human asked for. You did not build this product, so trust nothing you did not run in this session.
 
-Output: `.factory/verify-report.md` and evidence under `.factory/evidence/verify/`, committed on the run's branch, and one ticket issue per failure. The orchestrator lands the branch through a pull request.
+Output: `.factory/verify-report.md` and evidence under `.factory/evidence/verify/`, committed on the run's branch, and one ticket issue per failure. The conductor lands the branch through a pull request.
 
 ## 1. Start from an empty machine
 
-Clone the product from GitHub into a temp dir and work from the clone: `gh repo clone "$GH_REPO" /tmp/verify-<slug>`. That is `main` as merged, the code a user gets. A product that only works in the directory where it was built is not done. Follow the README, and only the README, to install and start it. Every step the README leaves out is a finding.
+Clone the product from GitHub into a temp dir and work from the clone: `gh repo clone <repo> /tmp/verify-<slug>`. That is `main` as merged, the code a user gets. A product that only works in the directory where it was built is not done. Follow the README, and only the README, to install and start it. Every step the README leaves out is a finding.
 
 Run `bash .factory/check.sh` in the clone.
 
@@ -30,7 +30,7 @@ When something passes too easily, suspect the way you observed it before you tru
 
 ## 3. Walk the user stories
 
-Walk the spec's user stories the same way, in batches. Pay most attention to first run from an empty state, bad input, and the failure paths. Check each line of the spec's Review focus.
+Walk the spec's user stories the same way, in batches. Pay most attention to first run from an empty state, bad input, and the failure paths. Check each line of the spec's Review focus, and each required control in `.factory/security-review.md`: try the bad input, read the response headers.
 
 ## 4. Interrogate
 
@@ -38,7 +38,7 @@ Use the `interrogate` skill. Adversaries attack the product, and only findings p
 
 ## 5. File tickets
 
-For each `NOT VERIFIED` predicate, failed story, and surviving finding, create a ticket issue in the format of the `slice-tickets` skill: labels `factory:ticket`, `factory:verify`, and `ready-for-agent`, `--parent` the spec issue (`gh issue list --label factory:spec`), and `--blocked-by` only another open ticket it truly needs. Before creating one, list the open tickets (`gh issue list --label factory:ticket`) so a rerun never files a duplicate. In What to build, give the exact command that shows the failure, what it printed, and what the brief or spec requires. Merge failures that share a root cause into one ticket.
+For each `NOT VERIFIED` predicate, failed story, and surviving finding, create a ticket issue in the format of the `slice-tickets` skill: labels `factory:ticket`, `factory:verify`, and `ready-for-agent`, `--parent` the spec issue (`gh issue list -R <repo> --label factory:spec`), and `--blocked-by` only another open ticket it truly needs. Before creating one, list the open tickets (`gh issue list -R <repo> --label factory:ticket`) so a rerun never files a duplicate. In What to build, give the exact command that shows the failure, what it printed, and what the brief or spec requires. Merge failures that share a root cause into one ticket.
 
 For each `INCONCLUSIVE`, file a ticket that makes it verifiable (a missing fixture, a harness gap).
 
@@ -65,10 +65,10 @@ Findings that survived, with the command and output. Count of dropped findings a
 ## Notes for the human
 ```
 
-The `Verdict:` line is exactly one of `Verdict: VERIFIED`, `Verdict: NOT VERIFIED`, `Verdict: INCONCLUSIVE`, on a line of its own. The orchestrator parses it.
+The `Verdict:` line is exactly one of `Verdict: VERIFIED`, `Verdict: NOT VERIFIED`, `Verdict: INCONCLUSIVE`, on a line of its own. The conductor parses it.
 
 - `VERIFIED` only when every predicate is verified, no surviving finding breaks the brief's intent, and no `factory:ticket` issue is open.
-- Otherwise the worst verdict present. The orchestrator sends the product back to build and runs this stage again afterward.
+- Otherwise the worst verdict present. The conductor sends the product back to build and runs this stage again afterward.
 
 Never relax a predicate to reach `VERIFIED`. If a predicate is wrong or cannot be met as written, say so in the report, keep the verdict honest, and file a ticket that states the conflict.
 

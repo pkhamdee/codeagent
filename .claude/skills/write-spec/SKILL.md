@@ -1,6 +1,6 @@
 ---
 name: write-spec
-description: Stage 2 of the factory. Turn the brief into a spec, a glossary, and the design decisions a builder cannot make alone, then have a cold reader check it. Use when the orchestrator starts a spec run, or when asked to write a spec from a brief.
+description: Stage 2 of the factory. Turn the brief into a spec, a glossary, and the design decisions a builder cannot make alone, then have a cold reader check it. Use when the factory conductor starts a spec run, or when asked to write a spec from a brief.
 ---
 
 # Write the spec
@@ -13,6 +13,8 @@ Outputs, all committed in the product repo:
 - `GLOSSARY.md` at the product root
 - `docs/adr/NNNN-<slug>.md` for each one-way-door decision
 - `.factory/spec-review.md`
+
+The human reads the spec at the second checkpoint, and a security architect threat-models it right after. If your prompt carries Human direction (checkpoint notes, or critical security findings to design out), it outranks the brief: apply it and log one row per item.
 
 ## 1. Ground
 
@@ -48,6 +50,11 @@ The solution from the user's point of view.
 ## User stories
 A long numbered list: "As a <actor>, I want <feature>, so that <benefit>".
 Cover every First release behavior in the brief, including first run, empty states, and failures.
+
+## UX
+Only for a product with a user interface. The screens (one line each, with the route), the flow
+for each user story including its error paths, a rough ASCII wireframe of the two or three
+screens that matter most, and the states every screen has: empty, loading, error, success.
 
 ## Implementation decisions
 Modules and what each owns. Interfaces between them, with exact names and types.
@@ -95,6 +102,6 @@ Append a `## Resolution` section to `spec-review.md` saying what you did with ea
 - Names and types match everywhere they appear.
 - No line decides nothing ("handle edge cases", "add validation", "TBD").
 - Log the chosen shape, each ADR, and each `needs human eyes` ruling with `decision-log`.
-- Commit: `spec: design, glossary, ADRs`.
+- Commit on the run's branch: `spec: design, glossary, ADRs`.
 
-Sources: mattpocock `to-spec` (template, seams), `domain-modeling` (glossary, ADRs); pstack `architect` (two shapes, one owner per state); superpowers `brainstorming` builder check and `writing-plans` (global constraints, review focus).
+Sources: pkhamdee/software-factory-agent `ux-designer` (screens, flows, wireframes, states); mattpocock `to-spec` (template, seams), `domain-modeling` (glossary, ADRs); pstack `architect` (two shapes, one owner per state); superpowers `brainstorming` builder check and `writing-plans` (global constraints, review focus).

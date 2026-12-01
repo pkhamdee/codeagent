@@ -1,0 +1,85 @@
+---
+name: deploy-pipeline
+description: Factory stage after verify. Make a verified product deployable to the local platform (dev, qa, prod on Rancher Desktop with Flux): a container image, Kustomize base and overlays, a health endpoint, a smoke test, an environment variable manifest, CI that builds the image, and a deployment runbook with rollback. Use when the conductor starts a deploy run, or when asked to make a product deployable.
+---
+
+# Make it deployable
+
+The product is verified. Your job is everything that gets the same artifact running in dev, QA, and prod, and proven there. Read the `platform` skill first: it says how environments, images, and promotions work. You write files in the product repo. The conductor onboards the product to Flux and promotes it; you never apply anything to the cluster.
+
+If a previous attempt failed its promotion, the prompt has the rollout or smoke output. Start with the `diagnose` skill on that.
+
+## 1. Inventory what was built
+
+Read `README.md`, `.factory/spec.md` (Global constraints), `.factory/VERIFY.md`, `.factory/security-review.md`, and the code's entry points. List, with `file:line` evidence:
+
+- how the product starts, its port, and what it serves;
+- every environment variable it reads, with its default;
+- every external service it calls, and every piece of state it keeps (files, database, cache);
+- what "healthy" means for it.
+
+A static site has no server: serve its build with a small, pinned web server image.
+
+## 2. The image
+
+`Dockerfile` at the repo root:
+
+- Multi-stage when there is a build step; the final stage holds only what runs.
+- Base images pinned by exact version (a digest when the spec's constraints ask for it).
+- Runs as a non-root user, listens on a port above 1024, has a health endpoint (`/healthz`) that answers 200 when the process can serve.
+- `.dockerignore` keeps `.git`, `node_modules`, tests, and `.factory/` out.
+
+Build it and run it once to prove it: `DOCKER_HOST=$(sed -n 's/^docker_host *= *"\(.*\)"/\1/p' factory.toml) docker build -t <slug>:try <clone>`, run the container, `curl` the health endpoint and the main page, stop it, remove the `:try` image.
+
+## 3. Manifests
+
+```
+deploy/base/            kustomization.yaml, deployment.yaml, service.yaml, ingress.yaml (+ configmap.yaml)
+deploy/overlays/dev/    kustomization.yaml, namespace.yaml
+deploy/overlays/qa/     kustomization.yaml, namespace.yaml
+deploy/overlays/prod/   kustomization.yaml, namespace.yaml
+```
+
+- **Image**: `image: <slug>` with no tag and `imagePullPolicy: Never`. Flux sets the tag at promotion. Never write a tag yourself.
+- **Namespace**: each overlay sets `namespace: <slug>-<env>` and creates that Namespace.
+- **Ingress**: `ingressClassName: traefik`, host `<slug>-dev.localhost`, `<slug>-qa.localhost`, `<slug>.localhost` for prod, path `/`.
+- **Probes**: readiness and liveness on the health endpoint. Requests and memory limits on every container. `securityContext`: non-root, no privilege escalation, read-only root filesystem where the app allows it.
+- **Replicas**: 1 in dev and QA, 2 in prod.
+- **Config**: environment variables from a ConfigMap per overlay. A value that differs per environment (the environment name shown in a badge, a log level) is set in the overlay.
+- **Secrets**: none in git, ever. If the product needs one, the manifest references a Secret by name, `.env.example` documents it, and the runbook's "Secrets to provision" names the exact `kubectl create secret` command for the human. The gate does not provision secrets.
+- **State**: a database or volume needs a StatefulSet with a PVC per environment. Migrations run forward-only and backward-compatible, so a rollback of the app never breaks on the data.
+
+Check every overlay builds: `kubectl kustomize deploy/overlays/<env>`.
+
+## 4. Smoke test
+
+`deploy/smoke.sh <base-url>`, executable, exits 0 only when the deployed product works for a user:
+
+- waits up to 60 seconds for the health endpoint;
+- fetches the main page and checks text a user would see;
+- exercises the one most important path the brief's Done means names, the way `VERIFY.md` drives it, without changing real data. A path that needs an external service the environment cannot reach is checked as far as the product's own surface goes; say so in a comment;
+- prints one line per check and `smoke ok: <url>` at the end.
+
+Run it against your `:try` container to prove it can pass. Then break something on purpose (wrong text), see it fail, and restore it.
+
+## 5. CI
+
+Extend `.github/workflows/ci.yml` (never add a second CI system): on pull requests and pushes to `main`, after `check.sh`, a job that builds the image with `docker build` (no push: images are built on the cluster's engine at promotion) and validates every overlay with `kubectl kustomize`. Pin actions by commit SHA with a `# vX.Y.Z` comment.
+
+## 6. Runbook
+
+`docs/deployment.md`:
+
+- Environments: name, URL, what promotes into it (`promote.sh` from the `platform` skill), approval needed (prod: the human at checkpoint 4).
+- Environment variables: a table of every variable, its meaning, and its value per environment.
+- Secrets to provision: each one with the exact command, or "None".
+- Health check: the endpoint and what it checks.
+- `## Rollback`: automatic (prod rolls back when its smoke test fails) and by hand (`promote.sh <clone> prod v<previous>`), and what a rollback does not undo (data).
+
+Update `.env.example` with every variable, placeholder values only.
+
+## 7. Check, log, commit
+
+Run `bash .factory/check.sh` and the gate (`gate.sh deploy`). Log the deploy decisions with `decision-log`: base image, port, replicas, what the smoke test exercises and what it cannot. Commit on the branch: `deploy: image, manifests, smoke test`.
+
+Sources: pkhamdee/software-factory-agent `devops-engineer` and `devops-pipeline` (environment manifest, build once and promote, health checks, rollback, secrets to provision, never a silently broken pipeline); pkhamdee/eshop-infra (promotion by pull request, smoke tests recorded as Deployments).

@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# promote.sh <clone> <env> [target]
+#   env dev:  target is a commit on main (default: main's head)
+#   env qa:   target is a release candidate tag, vX.Y.Z-rc.N
+#   env prod: target is a release tag, vX.Y.Z
+#
+# Build once, promote everywhere: the image <slug>:<sha12> is built from the target's commit on
+# Rancher Desktop's Docker engine (k3s runs on it, so no registry) only if it does not exist yet.
+# Then a fleet PR pins the environment to that commit and image, Flux applies it, the rollout
+# finishes, deploy/smoke.sh runs against the environment's URL, and the result is recorded as a
+# GitHub Deployment on the product repo. A prod promotion whose smoke test fails is rolled back
+# to the previous pin automatically. Exit 0 only when the target is live and its smoke test passed.
+set -uo pipefail
+. "$(dirname "$0")/../../factory/scripts/lib.sh"
+
+clone=${1:?usage: promote.sh <clone> <env> [target]}; env=${2:?usage}; target=${3:-}
+repo=$(repo_of "$clone"); slug=$(basename "$clone"); fc="$(work_dir)/_fleet"
+f="$fc/clusters/local/$slug.yaml"
+export DOCKER_HOST=$(cfg docker_host unix://$HOME/.rd/docker.sock)
+timeout_s=$(( $(cfg deploy_timeout_min 10) * 60 ))
+case "$env" in
+  dev)  [ -n "$target" ] || target=origin/$(default_branch "$clone"); host="$slug-dev.localhost" ;;
+  qa)   echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' || die "qa takes a release candidate tag vX.Y.Z-rc.N"; host="$slug-qa.localhost" ;;
+  prod) echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "prod takes a release tag vX.Y.Z"; host="$slug.localhost" ;;
+  *) die "env must be dev, qa, or prod" ;;
+esac
+[ -f "$f" ] || die "$slug is not onboarded (no $f). Run platform/scripts/onboard.sh $clone"
+git -C "$clone" fetch -q --tags origin
+sha=$(git -C "$clone" rev-parse "$target^{commit}") || die "cannot resolve $target"
+tag=${sha:0:12}; url="http://$host"
+
+record() { # record <state> <description>
+  local id
+  id=$(gh api -X POST "repos/$repo/deployments" --input - --jq .id 2>/dev/null <<JSON
+{"ref":"$sha","environment":"$env","auto_merge":false,"required_contexts":[],"description":"$target","transient_environment":false,"production_environment":$( [ "$env" = prod ] && echo true || echo false )}
+JSON
+) || return 0
+  gh api -X POST "repos/$repo/deployments/$id/statuses" -f state="$1" -f environment_url="$url" \
+    -f description="$2" >/dev/null 2>&1 || true
+}
+
+# 1. The image, built once per commit from a clean checkout of exactly that commit.
+if ! docker image inspect "$slug:$tag" >/dev/null 2>&1; then
+  wt=$(mktemp -d)/src
+  git -C "$clone" worktree add -q --detach "$wt" "$sha" || die "cannot check out $sha"
+  info "building $slug:$tag"
+  docker build -q -t "$slug:$tag" --label "org.opencontainers.image.revision=$sha" \
+    --label "org.opencontainers.image.source=https://github.com/$repo" "$wt" >&2 \
+    || { git -C "$clone" worktree remove --force "$wt"; record failure "image build failed"; die "docker build of $sha failed"; }
+  git -C "$clone" worktree remove --force "$wt"
+fi
+
+# 2. Pin the environment in the fleet repo, through a pull request.
+pin() { # pin <ref-sha> <image-tag> <suspend>
+  sed -i '' -E \
+    -e "s|^( *commit: )\"[0-9a-f]+\"( # pin: $env ref)$|\1\"$1\"\2|" \
+    -e "s|^( *newTag: )\"[^\"]*\"( # pin: $env image)$|\1\"$2\"\2|" \
+    -e "s|^( *suspend: )(true\|false)( # pin: $env suspend)$|\1$3\3|" "$f"
+}
+current() { sed -nE "s|^ *commit: \"([0-9a-f]+)\" # pin: $env ref$|\1|p" "$f" | head -1; }
+land_pin() { # land_pin <sha> <tag> <title>
+  local body
+  git -C "$fc" fetch -q origin; git -C "$fc" checkout -q -B "promote/$slug-$env-$2" origin/main
+  pin "$1" "$2" false
+  [ -z "$(dirty "$fc")" ] && { info "$env already pinned to $2"; git -C "$fc" checkout -q main; return 0; }
+  commit_all "$fc" "$3"
+  body=$(mktemp)
+  printf '%s\n\n- product: %s\n- commit: %s\n- image: %s:%s (built from that commit)\n' "$3" "$repo" "$1" "$slug" "$2" > "$body"
+  land "$fc" "promote/$slug-$env-$2" "$3" "$body" >/dev/null
+}
+# 3. Wait until Flux applied exactly this commit and every Deployment rolled out.
+wait_live() { # wait_live <sha>
+  local end=$(( $(date +%s) + timeout_s )) rev
+  flux reconcile source git flux-system -n flux-system >/dev/null 2>&1
+  flux reconcile kustomization flux-system -n flux-system >/dev/null 2>&1
+  flux reconcile kustomization "$slug-$env" -n flux-system --with-source >/dev/null 2>&1
+  while :; do
+    rev=$(kubectl -n flux-system get kustomization "$slug-$env" -o jsonpath='{.status.lastAppliedRevision}' 2>/dev/null)
+    case "$rev" in *"$1"*) break ;; esac
+    [ "$(date +%s)" -gt "$end" ] && { echo "Flux did not apply $1 to $env within $(cfg deploy_timeout_min 10) minutes. Kustomization:"; flux get kustomization "$slug-$env" -n flux-system; return 1; }
+    sleep 10
+  done
+  kubectl -n "$slug-$env" rollout status deployment --timeout="${timeout_s}s" >&2 \
+    || { echo "rollout in $slug-$env did not finish"; kubectl -n "$slug-$env" get pods; return 1; }
+}
+smoke() { # smoke <sha>
+  local wt out
+  wt=$(mktemp -d)/src; git -C "$clone" worktree add -q --detach "$wt" "$1"
+  out=$(bash "$wt/deploy/smoke.sh" "$url" 2>&1); local rc=$?
+  git -C "$clone" worktree remove --force "$wt"
+  echo "$out" | tail -20; return $rc
+}
+
+err=""; out=""
+previous=$(current); prev_tag=$(sed -nE "s|^ *newTag: \"([^\"]*)\" # pin: $env image$|\1|p" "$f" | head -1)
+err=$(land_pin "$sha" "$tag" "$slug: deploy $target to $env") || { record failure "promotion PR failed"; echo "$err"; exit 1; }
+if err=$(wait_live "$sha") && out=$(smoke "$sha"); then
+  record success "$target live, smoke test passed"
+  echo "$out"; echo "LIVE $env $target ($sha) at $url"; exit 0
+fi
+echo "$err"; echo "$out"
+record failure "$target failed its smoke test or rollout"
+if [ "$env" = prod ] && [ -n "$previous" ] && [ "$previous" != 0000000000000000000000000000000000000000 ]; then
+  info "rolling prod back to $previous"
+  land_pin "$previous" "$prev_tag" "$slug: roll prod back to $previous ($target failed)" >/dev/null \
+    && wait_live "$previous" >/dev/null && sha=$previous && record success "rolled back from $target" \
+    && echo "ROLLED BACK prod to $previous" || echo "ROLLBACK FAILED: prod needs a human now"
+fi
+echo "FAILED $env $target"; exit 1

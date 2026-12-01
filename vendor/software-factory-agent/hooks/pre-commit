@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+#
+# pre-commit — blocks commits that include secrets or sensitive files
+#
+# SETUP: This file must be installed as a git hook to actually run.
+# After running `git init` in this project, copy or symlink it:
+#
+#   cp .claude/hooks/pre-commit .git/hooks/pre-commit
+#   chmod +x .git/hooks/pre-commit
+#
+# Or symlink (auto-updates when this file changes):
+#   ln -sf ../../.claude/hooks/pre-commit .git/hooks/pre-commit
+#
+
+set -euo pipefail
+
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+BLOCKED_FILES=(
+  "*.env"
+  "*.env.local"
+  "*.env.production"
+  "*.env.staging"
+  "*.key"
+  "*.pem"
+  "*.p12"
+  "*.pfx"
+  "secrets.json"
+  "credentials.json"
+  "serviceAccountKey.json"
+  ".env"
+  ".env.*"
+)
+
+BLOCKED_PATTERNS=(
+  "PRIVATE KEY"
+  "-----BEGIN RSA"
+  "-----BEGIN EC"
+  "-----BEGIN OPENSSH"
+  "sk_live_"
+  "sk_test_"
+  "ghp_"
+  "github_pat_"
+  "xoxb-"
+  "xoxp-"
+  "AIza"
+  "AKIA"
+)
+
+echo "Running pre-commit secret scanner..."
+
+# Check staged files against blocked filename patterns
+STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null || true)
+
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+FAILED=0
+
+# Check filenames
+while IFS= read -r file; do
+  for pattern in "${BLOCKED_FILES[@]}"; do
+    # shellcheck disable=SC2053
+    if [[ "$file" == $pattern ]]; then
+      echo -e "${RED}BLOCKED:${NC} Refusing to commit file matching '$pattern': $file"
+      FAILED=1
+    fi
+  done
+done <<< "$STAGED"
+
+# Check file contents for secret patterns
+while IFS= read -r file; do
+  if [ -f "$file" ]; then
+    for pattern in "${BLOCKED_PATTERNS[@]}"; do
+      if git show ":$file" 2>/dev/null | grep -q "$pattern"; then
+        echo -e "${RED}BLOCKED:${NC} File '$file' contains a potential secret: '$pattern'"
+        FAILED=1
+      fi
+    done
+  fi
+done <<< "$STAGED"
+
+if [ "$FAILED" -eq 1 ]; then
+  echo ""
+  echo -e "${YELLOW}Commit blocked.${NC} Remove the sensitive files or patterns and try again."
+  echo "If this is a false positive, you can bypass with: git commit --no-verify"
+  echo "(Only do this if you are certain the file contains no real secrets.)"
+  exit 1
+fi
+
+echo "Secret scan passed."
+exit 0

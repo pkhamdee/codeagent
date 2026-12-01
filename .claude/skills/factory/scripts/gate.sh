@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# gate.sh <stage> <clone> <branch> [ticket#]
+# The code-checked gate after a stage. Exit 0 and print "PASS <stage>" when it passes;
+# exit 1 and print the reason when it fails. A stage agent's say-so never counts.
+# Stages: frame spec security tickets build verify deploy ship
+set -uo pipefail
+. "$(dirname "$0")/lib.sh"
+
+stage=${1:?usage: gate.sh <stage> <clone> <branch> [ticket#]}; clone=${2:?}; branch=${3:?}; ticket=${4:-}
+fd="$clone/.factory"; repo=$(repo_of "$clone")
+fail() { echo "GATE FAILED ($stage): $*"; exit 1; }
+
+# need_sections <file> <heading>...: every heading appears as a markdown heading.
+need_sections() {
+  local f=$1; shift; local h missing=""
+  [ -f "$f" ] || fail "$(basename "$f") does not exist"
+  for h in "$@"; do grep -qiE "^#+[[:space:]]*$h" "$f" || missing="$missing, $h"; done
+  [ -z "$missing" ] || fail "$(basename "$f") is missing section(s): ${missing#, }"
+}
+# section <file> <heading>: the body under a heading, up to the next heading.
+section() { awk -v h="$2" 'tolower($0) ~ "^#+[ \t]*" tolower(h) {on=1; next} /^#/ {on=0} on' "$1"; }
+committed() {
+  local cur; cur=$(git -C "$clone" branch --show-current)
+  [ "$cur" = "$branch" ] || fail "the run left the repo on branch '$cur', not '$branch'. Commit on the branch you were given."
+  [ -z "$(dirty "$clone")" ] || fail "uncommitted changes: $(dirty "$clone" | head -10 | tr '\n' ' ')"
+}
+check_green() {
+  [ -f "$fd/check.sh" ] || fail ".factory/check.sh does not exist (the walking skeleton must create it)"
+  local out
+  out=$(cd "$clone" && bash .factory/check.sh 2>&1) \
+    || fail ".factory/check.sh exited non-zero. Last lines:
+$(echo "$out" | tail -40)"
+}
+tickets_json() {
+  gh issue list -R "$repo" --label factory:ticket --state all --limit 1000 \
+    --json number,title,state,body,labels,blockedBy,parent
+}
+open_spec() {
+  gh issue list -R "$repo" --label factory:spec --state open --json number --jq 'map(.number) | max // empty'
+}
+
+case "$stage" in
+frame)
+  need_sections "$fd/brief.md" "Why" "Goals" "Non-goals" "Done means" "Assumptions" "Release target"
+  section "$fd/brief.md" "Done means" | grep -qE '^- \[ \]' \
+    || fail "brief.md 'Done means' needs at least one '- [ ]' predicate a command or a user action can pass or fail"
+  committed ;;
+spec)
+  need_sections "$fd/spec.md" "Problem" "Solution" "User stories" "Implementation decisions" "Testing decisions" "Out of scope"
+  [ -f "$fd/spec-review.md" ] || fail "spec-review.md does not exist (the cold-reader check was not recorded)"
+  [ -f "$clone/GLOSSARY.md" ] || fail "GLOSSARY.md does not exist at the product root"
+  committed ;;
+security)
+  need_sections "$fd/security-review.md" "Threat model" "Attack surface" "Findings" "Mandatory controls"
+  grep -qE '^Verdict:[[:space:]]*(CLEAR|CRITICAL)[[:space:]]*$' "$fd/security-review.md" \
+    || fail "security-review.md needs a line 'Verdict: CLEAR' or 'Verdict: CRITICAL'"
+  committed ;;
+tickets)
+  spec=$(open_spec); [ -n "$spec" ] || fail "no open issue labelled factory:spec"
+  bad=$(tickets_json | jq -r --argjson spec "$spec" '
+    [.[] | select(.state == "OPEN")] | sort_by(.number) as $t
+    | ($t | map(.number)) as $nums
+    | if ($t | length) == 0 then "no open issues labelled factory:ticket" else
+      ([ $t[] |
+        (if ([.labels[].name] | index("ready-for-agent")) == null then "#\(.number): missing the ready-for-agent label" else empty end),
+        (if (.parent.number // 0) != $spec then "#\(.number): not a sub-issue of the spec issue #\($spec)" else empty end),
+        (if ((.body // "") | test("(?ims)^#+\\s*Acceptance criteria.*?^\\s*- \\[[ xX]\\]")) | not then "#\(.number): no - [ ] items under an Acceptance criteria heading" else empty end),
+        (.number as $n | [.blockedBy.nodes[] | select(.state == "OPEN") | .number | select((. as $d | $nums | index($d)) == null or . >= $n)]
+          | if length > 0 then "#\($n): blocked by \(.) which is not an earlier open factory:ticket issue" else empty end)
+      ] + (if ([$t[0].blockedBy.nodes[] | select(.state == "OPEN")] | length) > 0
+           then ["the first ticket #\($t[0].number) must have no blockers (it is the walking skeleton)"] else [] end))
+      | .[0] // empty end')
+  [ -z "$bad" ] || fail "$bad"
+  committed ;;
+build)
+  [ -n "$ticket" ] || fail "usage: gate.sh build <clone> <branch> <ticket#>"
+  state=$(gh issue view "$ticket" -R "$repo" --json state,body --jq '.state')
+  [ "$state" = OPEN ] || fail "issue #$ticket is not open"
+  [ "$(ahead "$clone" "$branch")" != 0 ] || fail "branch $branch has no commits that are not on main"
+  unticked=$(gh issue view "$ticket" -R "$repo" --json body --jq '.body' | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -iE 'ruling' | head -3)
+  [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria with no ruling beside them: $unticked"
+  committed; check_green ;;
+verify)
+  f="$fd/verify-report.md"
+  [ -f "$f" ] || fail "verify-report.md does not exist"
+  [ -n "$(git -C "$clone" log -1 --format=%H "origin/$(default_branch "$clone")..HEAD" -- .factory/verify-report.md)" ] \
+    || fail "verify-report.md was not rewritten on this branch"
+  verdict=$(sed -nE 's/^Verdict:[[:space:]]*(VERIFIED|NOT VERIFIED|INCONCLUSIVE)[[:space:]]*$/\1/p' "$f" | head -1)
+  [ -n "$verdict" ] || fail "verify-report.md needs a line 'Verdict: VERIFIED', 'Verdict: NOT VERIFIED' or 'Verdict: INCONCLUSIVE'"
+  committed
+  open=$(tickets_json | jq '[.[] | select(.state == "OPEN")] | length')
+  if [ "$verdict" = VERIFIED ]; then
+    [ "$open" = 0 ] || fail "verdict is VERIFIED but $open factory:ticket issue(s) are open"
+    check_green
+  else
+    [ "$open" != 0 ] || fail "verdict is $verdict but no ticket was filed. File one ready-for-agent factory:ticket issue per failure"
+  fi
+  echo "VERDICT $verdict" ;;
+deploy)
+  for p in Dockerfile deploy/base/kustomization.yaml deploy/overlays/dev/kustomization.yaml \
+           deploy/overlays/qa/kustomization.yaml deploy/overlays/prod/kustomization.yaml deploy/smoke.sh docs/deployment.md; do
+    [ -f "$clone/$p" ] || fail "$p does not exist"
+  done
+  for env in dev qa prod; do
+    kubectl kustomize "$clone/deploy/overlays/$env" > /tmp/factory-$$-$env.yaml 2>&1 \
+      || fail "kubectl kustomize deploy/overlays/$env failed: $(tail -5 /tmp/factory-$$-$env.yaml)"
+    slug=$(basename "$clone")
+    grep -qE "^[[:space:]]*namespace: $slug-$env\$" /tmp/factory-$$-$env.yaml \
+      || fail "deploy/overlays/$env does not put its objects in namespace $slug-$env"
+    grep -q "imagePullPolicy: Never" /tmp/factory-$$-$env.yaml \
+      || fail "deploy/overlays/$env: containers must use imagePullPolicy: Never (images are built on the cluster's Docker engine)"
+    rm -f /tmp/factory-$$-$env.yaml
+  done
+  grep -qE '^## Rollback' "$clone/docs/deployment.md" || fail "docs/deployment.md needs a '## Rollback' section"
+  committed; check_green ;;
+ship)
+  [ -f "$fd/RELEASE.md" ] || fail ".factory/RELEASE.md does not exist"
+  version=$(head -1 "$fd/RELEASE.md" | sed -nE 's/.*[^0-9A-Za-z]v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+  [ -n "$version" ] || fail ".factory/RELEASE.md's first line must name the version, like '# Title v0.1.0'"
+  [ -f "$clone/README.md" ] || fail "README.md does not exist"
+  grep -qF "$version" "$clone/CHANGELOG.md" 2>/dev/null || fail "CHANGELOG.md has no entry for $version"
+  grep -qiE '^## Attention' "$fd/RELEASE.md" || fail "RELEASE.md has no '## Attention' section"
+  git -C "$clone" fetch -q --tags origin
+  git -C "$clone" rev-parse -q --verify "refs/tags/v$version" >/dev/null && fail "tag v$version already exists. Pick the next version."
+  committed; check_green
+  echo "VERSION $version" ;;
+*) die "unknown stage: $stage" ;;
+esac
+echo "PASS $stage"

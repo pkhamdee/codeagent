@@ -1,11 +1,11 @@
 ---
 name: build-ticket
-description: Stage 4 of the factory. Build exactly one ticket (a GitHub issue) test-first on its issue branch, get it reviewed by a fresh reviewer, fix what the review finds, and commit for the orchestrator to land as a pull request. Use when the orchestrator starts a build run for a ticket, or when asked to build a ticket.
+description: Stage 4 of the factory. Build exactly one ticket (a GitHub issue) test-first on its issue branch, get it reviewed by a fresh reviewer, fix what the review finds, and commit for the conductor to land as a pull request. Use when the factory conductor starts a build run for a ticket, or when asked to build a ticket.
 ---
 
 # Build one ticket
 
-You are the implementer for one ticket, a GitHub issue. You started with a fresh context on purpose: your only memory of earlier work is the spec, the issues, the decision log, and git. You work on the branch `issue/<n>-<slug>` the orchestrator checked out from `main`. A fresh reviewer who sees only the ticket and your diff gates the work. Then the orchestrator runs `.factory/check.sh` itself, pushes your branch, opens the pull request, waits for CI, and merges it. The merge closes the issue.
+You are the implementer for one ticket, a GitHub issue. You started with a fresh context on purpose: your only memory of earlier work is the spec, the issues, the decision log, and git. You work on the branch `issue/<n>-<slug>` the conductor checked out from `main`. A fresh reviewer who sees only the ticket and your diff gates the work. Then the conductor runs `.factory/check.sh` itself, pushes your branch, opens the pull request, waits for CI, and merges it. The merge closes the issue.
 
 You never push, and never open, edit, or merge a pull request.
 
@@ -13,8 +13,8 @@ You never push, and never open, edit, or merge a pull request.
 
 Read, in this order:
 
-1. The ticket: `gh issue view <n> --json number,title,body,comments`. Comments may hold an earlier attempt's notes or a gate failure.
-2. `.factory/spec.md`: Global constraints, Testing decisions, and the Implementation decisions for the parts this ticket touches.
+1. The ticket: `gh issue view <n> -R <repo> --json number,title,body,comments`. Comments may hold an earlier attempt's notes or a gate failure.
+2. `.factory/spec.md` and `.factory/security-review.md` (Mandatory controls): Global constraints, Testing decisions, and the Implementation decisions for the parts this ticket touches.
 3. `GLOSSARY.md`.
 4. The last rows of `.factory/decisions.tsv`, `git -C <product> log --oneline -15`, and `git -C <product> log --oneline origin/main..HEAD` (commits an earlier attempt left on this branch).
 5. The code this ticket touches. Read until you can say how those parts work today.
@@ -50,7 +50,7 @@ Tests passing is a proxy. Drive the behavior this ticket delivers through the re
 Write the review package to a temp file, so the diff never enters your context:
 
 ```bash
-gh issue view <n> --json title,body --jq '"# " + .title + "\n\n" + .body' > /tmp/ticket-<n>.md
+gh issue view <n> -R <repo> --json title,body --jq '"# " + .title + "\n\n" + .body' > /tmp/ticket-<n>.md
 git -C <product> log --oneline $BASE..HEAD >  /tmp/review-<n>.txt
 git -C <product> diff --stat  $BASE..HEAD >> /tmp/review-<n>.txt
 git -C <product> diff -U10    $BASE..HEAD >> /tmp/review-<n>.txt
@@ -72,12 +72,12 @@ Three fix rounds at most. If findings are still open after the third, rule on ea
 Only after a clean review, or a ruling on every open finding:
 
 1. Run `bash .factory/check.sh` one last time. Read the output. It must exit 0.
-2. Tick the criteria in the issue body: write the body with each met criterion as `- [x]`, and a ruling beside any that is not, then `gh issue edit <n> --body-file <file>`.
+2. Tick the criteria in the issue body: write the body with each met criterion as `- [x]`, and a ruling beside any that is not, then `gh issue edit <n> -R <repo> --body-file <file>`.
 3. Log the ticket: commit range, review outcome, evidence path, `#<n>`.
-4. Write the pull request description to `.factory/out/pr-body.md` (ignored by git): what changed for the user, how it was proved (the evidence path and the check), the review outcome, and any ruling the human should see. The orchestrator puts `Closes #<n>` above it.
+4. Write the pull request description to `.factory/out/pr-body.md` (ignored by git): what changed for the user, how it was proved (the evidence path and the check), the review outcome, and any ruling the human should see. The conductor puts `Closes #<n>` above it.
 5. Commit everything on the branch. `git -C <product> status --porcelain` must print nothing.
-6. Last, `gh issue edit <n> --add-label factory:built`. This label is your statement that the ticket is finished. The orchestrator checks it before it lands the branch.
+6. Run the gate yourself: `bash .claude/skills/factory/scripts/gate.sh build <clone> <branch> <n>` from the factory root. It must print `PASS build`.
 
-If you cannot finish, do not add `factory:built`. Commit work that is green, log exactly what blocks you and what you tried, and add the same as a comment on the issue (`gh issue comment <n> --body-file <file>`). The next attempt continues on this branch and starts from your log.
+If you cannot finish, leave unmet criteria unticked. Commit work that is green, log exactly what blocks you and what you tried, and add the same as a comment on the issue (`gh issue comment <n> -R <repo> --body-file <file>`). The next attempt continues on this branch and starts from your log.
 
 Sources: superpowers `subagent-driven-development` (fresh context per task, review package as a file, fix loop with a cap, rulings) and `verification-before-completion`; mattpocock `implement-spec` (context pointers, task graph) and `tdd`; pstack `prove-it-works`.

@@ -9,7 +9,7 @@ A skill is a document an agent reads cold, mid-task. It earns its place when it 
 
 ## 1. Say what failure it prevents
 
-Write one sentence: "Without this skill, an agent does X. With it, the agent does Y." If you cannot point to a real run where X happened (a row in a `decisions.tsv`, a gate failure, a file in `learnings/`), you are guessing. A lesson a script, a gate in `bin/factory`, or a hook could enforce belongs there instead. Nothing fails when an agent skips prose.
+Write one sentence: "Without this skill, an agent does X. With it, the agent does Y." If you cannot point to a real run where X happened (a row in a `decisions.tsv`, a gate failure, a file in `learnings/`), you are guessing. A lesson a script, a gate in `factory/scripts/gate.sh`, or a hook could enforce belongs there instead. Nothing fails when an agent skips prose.
 
 Then check whether an existing skill already owns the subject. Editing it beats adding a neighbor. Two skills on one subject will contradict each other.
 
@@ -52,7 +52,7 @@ Frontmatter is `name` (the folder name, kebab case) and `description`. Check the
 
 ## 4. Wire it in
 
-- **A stage skill** has a contract with `bin/factory`. The gate reads specific files and lines. Update `SKILL`, the gate function, and `GATE_TEXT` together, and add the stage to `STAGES` if it is new.
+- **A stage skill** has a contract with the conductor. The gate reads specific files and lines. Update the stage `SKILL.md`, its case in `.claude/skills/factory/scripts/gate.sh`, and its row in the stage table of `.claude/skills/factory/SKILL.md` together. A new stage also needs its place in the conductor's sequence.
 - **A discipline skill** (used inside stages) needs a caller. Add the line that invokes it to each stage skill that should use it. A skill nothing points to depends on the description alone.
 - **A new fresh-context seat** goes in `.claude/agents/<name>.md` with only the tools it needs.
 - Add a row to `docs/SKILL-MAP.md`.
@@ -67,11 +67,7 @@ A skill that was never run is a draft. See [references/testing-skills-with-subag
 
 For a stage skill, also run the stage for real on a small idea:
 
-```bash
-bin/factory add "a tiny idea" && bin/factory run --until <stage>
-```
-
-Then read the gate result and the stage's artifact.
+Run `/factory "a tiny idea"` and stop at the checkpoint after the stage, or start a `stage-runner` on an existing clone with the conductor's prompt template. Then run `gate.sh` and read the stage's artifact.
 
 ## 6. Commit
 

@@ -29,6 +29,12 @@ Compare the diff with what was requested.
 
 Walk the acceptance criteria one by one. A criterion with no hunk and no test behind it is Missing. Check names and types against the spec's interfaces exactly. A requirement you cannot verify from the diff is a "cannot verify" item. Say what to check.
 
+Then the security and scope checks:
+
+- **Security controls.** Every criterion marked `(security)`, and every `required` control in `.factory/security-review.md` that this change's code is subject to, has code and a test that would fail without it. A missing required control is Critical.
+- **Failure paths.** The ticket's error and empty states are handled and tested, not only the happy path. User-facing errors never show a raw error, a stack trace, or an internal message.
+- **Scope.** The change stays inside what the ticket owns. A file another ticket owns changed here, or a deploy or CI file changed by a feature ticket, needs a reason in the decision log.
+
 ## Axis 2: standards
 
 First, whatever the product documents (the spec's Global constraints, `CONTRIBUTING.md`, lint config). A documented standard overrides everything below. Skip what tooling already enforces.

@@ -17,4 +17,7 @@ note, so write down the things you care about:
 `<your gh user>/<slug>`. If it does not exist, the factory creates it as a private
 repo. If it exists, the factory clones it and treats the idea as a change to it.
 Every ticket becomes an issue there, every change a pull request, and the release a
-`release/N.x` branch, a `vX.Y.Z` tag, and a GitHub Release.
+`release/N.x` branch, a `vX.Y.Z` tag, a GitHub Release, and the app running at
+http://<slug>.localhost on the local cluster, after you approve production.
+
+Start it with `/factory ideas/inbox/<file>.md` in Claude Code, or just `/factory "<your idea>"`.
