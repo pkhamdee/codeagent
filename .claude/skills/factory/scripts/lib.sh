@@ -104,6 +104,17 @@ codeowners() {
     for p in "$@" /.github/CODEOWNERS; do echo "$p @$who"; done; } > "$dir/.github/CODEOWNERS"
 }
 
+# Everything the factory writes on GitHub (pull request descriptions, issues, comments) starts
+# with this marker, so the human can tell it from their own actions at a glance. With no bot
+# account the factory posts as the human, and this is the only sign it was the factory.
+BOT_MARK="🤖 codeagent"
+# mark_body <file>: put the marker line first, unless the file already starts with it.
+mark_body() {
+  local f=$1; [ -f "$f" ] || return 0
+  head -1 "$f" | grep -qF "$BOT_MARK" && return 0
+  { printf '> %s · written by the factory, not by a human.\n\n' "$BOT_MARK"; cat "$f"; } > "$f.mark.$$" && mv "$f.mark.$$" "$f"
+}
+
 # with_timeout <seconds> <command...>: run it, kill it at the deadline (exit 142). macOS has no timeout(1).
 with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@"; }
 
@@ -271,6 +282,7 @@ land() {
       echo "push of $branch failed: the remote branch has commits that do not rebase cleanly under yours"; return 1
     fi
   fi
+  mark_body "$body"
   pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number --jq '.[0].number // empty')
   if [ -n "$pr" ]; then
     gh pr edit "$pr" -R "$repo" --title "$title" --body-file "$body" >/dev/null

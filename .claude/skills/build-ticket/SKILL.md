@@ -67,7 +67,7 @@ When the review returns:
 - **Minor findings.** Log them as deferred, one row, and move on.
 - **A finding you believe is wrong.** Do not drop it silently. After the round cap, log a ruling saying why the code stands.
 - **Cannot verify from the diff.** Check each yourself against the code and say what you found in the log.
-- **A finding another ticket owns.** Put it on that ticket, where its builder reads first: `gh issue comment <other#> -R <repo> --body "From the review of #<n>: <the finding>"`. Name it under Carry in your hand-back too.
+- **A finding another ticket owns.** Put it on that ticket, where its builder reads first: `gh issue comment <other#> -R <repo> --body "🤖 codeagent: from the review of #<n>: <the finding>"`. Name it under Carry in your hand-back too.
 
 Keep the review on record. After each round, save the reviewer's final report to `.factory/reviews/issue-<n>.md` (replace the earlier round), and put these two lines at its top:
 

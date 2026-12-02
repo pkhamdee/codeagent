@@ -76,7 +76,7 @@ The end-to-end behavior this ticket makes work, from the user's point of view.
 Constraints from the spec that bind this ticket, copied with their exact values.
 ```
 
-The conductor reads the blocked-by edges, the labels, the parent, and the `- [ ]` items under `## Acceptance criteria`. Keep them exactly in this form. Name other tickets as `#<n>` in prose.
+Start every issue body with the line `> 🤖 codeagent · written by the factory, not by a human.` (the guard refuses an issue without it). The conductor reads the blocked-by edges, the labels, the parent, and the `- [ ]` items under `## Acceptance criteria`. Keep them exactly in this form. Name other tickets as `#<n>` in prose.
 
 Keep file paths and code bodies out. Give interface names, types, and exact values. The builder writes the body.
 

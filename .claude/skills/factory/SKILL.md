@@ -54,6 +54,8 @@ For a stage with skill `<skill>`, branch `<branch>`, gate `<stage>`:
 5. Gate or land failed: go back to step 1 with the failure as Previous gate failure. `attempt.sh` decides whether another attempt is allowed.
 6. `EXHAUSTED`: stop the line. Tell the human the stage, the last failure, and the branch, and release the lock. A build ticket is the exception (see 7). The human continues with `/factory <slug>` after `bash $F/attempt.sh <clone> unblock`. A `/revise` at a checkpoint is the human asking for more work, not a failure: `bash $F/attempt.sh <clone> clear <key>` before rerunning the stage.
 
+**Everything you write on GitHub starts with `🤖 codeagent:`**: comments, issue bodies, and the first line of anything you post. `land.sh` adds it to pull request descriptions itself. Until a factory bot exists (`docs/BOT-SETUP.md`) the factory posts as the human, and this marker is how they tell your comments from their own. Never start a comment with `/`.
+
 Never edit the product yourself to get a gate through, and never weaken a gate. You may commit only what a seat wrote (the security review). The ledger is never committed.
 
 | Stage | Skill | Branch | Gate (`gate.sh <stage>`) | PR title |
@@ -87,7 +89,7 @@ Only an approver's actions count (`approvers` in `factory.toml`; `checkpoint.sh`
 **Waiting on a checkpoint.** After opening it, `ledger <clone> set checkpoint.pending "<n> <owner/repo>#<pr> <since-comment-id or 0>"`. Tell the human the PR link and how to answer, in two lines. Then run `bash $F/checkpoint.sh <owner/repo> <pr> --since <id> --wait` with `run_in_background: true` and end your turn. When it exits, act on its first line:
 
 - `MERGED`: approved. Record the human's words verbatim if the output has any (`/accept-risk` text): `ledger <clone> set direction.<checkpoint> "<their words>"`. Never paraphrase: a paraphrase is how "not built" once became "optional". Clear `checkpoint.pending`, `bash $F/branch.sh <clone> main`, and continue.
-- `REVISE <comment-id>`: the lines after it are the human's notes, verbatim. `ledger set direction.<checkpoint> "<notes>"`. Run the stage again on the same branch with the notes as Human direction, gate it, push with `land.sh ... --checkpoint` (it updates the same PR), comment on the PR "Revised in `<sha>`: <one line>. Ready for review." (never start a factory comment with `/`), set `checkpoint.pending` with the new `--since <comment-id>`, and wait again.
+- `REVISE <comment-id>`: the lines after it are the human's notes, verbatim. `ledger set direction.<checkpoint> "<notes>"`. Run the stage again on the same branch with the notes as Human direction, gate it, push with `land.sh ... --checkpoint` (it updates the same PR), comment on the PR "🤖 codeagent: Revised in `<sha>`: <one line>. Ready for review.", set `checkpoint.pending` with the new `--since <comment-id>`, and wait again.
 - `REVISE` output may end with "Inline review comments:" lines (`path:line: text`) the human left on the Files tab. They are part of the notes: pass them on verbatim too.
 - `REJECTED <comment-id>` (checkpoint 4) and `STOPPED`: see the checkpoint.
 - `VIOLATION <who>`: someone who is not an approver merged the checkpoint. Stop the line at once and tell the human who and which pull request. Build nothing on it.

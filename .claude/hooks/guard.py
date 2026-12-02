@@ -29,6 +29,7 @@ except Exception:
 
 FACTORY_AGENTS = {"stage-runner", "reviewer", "cold-reader", "adversary", "security-architect"}
 SEATS = {"reviewer", "cold-reader", "adversary"}
+MARK = "🤖 codeagent"
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2]).resolve()
 
 
@@ -154,6 +155,17 @@ if confined:
     for pat, what in rules:
         if re.search(pat, cmd, re.I):
             deny(f"{what} is not a factory agent's job. Commit on your branch and hand back to the conductor.")
+    # What an agent writes on GitHub carries the marker, so the human can tell it was the factory.
+    if re.search(r"\bgh\s+issue\s+(create|comment|edit)\b", cmd) and re.search(r"--body(-file)?\b|\s-[bF]\s", cmd):
+        text = cmd
+        m = re.search(r"(?:--body-file|-F)[\s=]+[\"']?([^\s\"';&|]+)", cmd)
+        if m and m.group(1) != "-":
+            try:
+                text = Path(os.path.expanduser(m.group(1))).read_text()[:500]
+            except OSError:
+                text = ""
+        if MARK not in text:
+            deny(f"start every issue body and comment you write with '{MARK}:' so the human can tell it was the factory, not them.")
     # GitHub: only the factory's product repositories, always named with -R.
     if re.search(r"\bgh\s+(issue|pr|run|api|release|repo|search|label|workflow)\b", cmd):
         allowed = product_repos()
