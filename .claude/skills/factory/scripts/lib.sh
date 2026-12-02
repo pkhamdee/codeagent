@@ -1,4 +1,5 @@
-# Shared helpers for the factory scripts. Sourced, never run. Works on macOS bash 3.2.
+# Shared helpers for the factory scripts. Sourced, never run. Works on macOS (bash 3.2, BSD
+# tools) and Linux (bash 5, GNU or uutils tools): use sed_i, fmt_time, and no GNU-only flags.
 # The scripts do the mechanical, must-be-exact steps; the factory skill decides when.
 
 FACTORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
@@ -7,13 +8,28 @@ export GH_PROMPT_DISABLED=1 NO_COLOR=1
 die() { echo "error: $*" >&2; exit 1; }
 info() { echo "$*" >&2; }
 
-# cfg <key> <default>: read a `key = value` line from factory.toml.
+# cfg <key> <default>: read a `key = value` line from factory.local.toml (this machine's own
+# settings, not committed), else factory.toml (the shared defaults), else the default.
 cfg() {
-  local v
-  v=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$FACTORY_ROOT/factory.toml" 2>/dev/null \
-      | head -1 | sed 's/[[:space:]]*#.*$//; s/^"//; s/"$//')
-  echo "${v:-$2}"
+  local v f
+  for f in "$FACTORY_ROOT/factory.local.toml" "$FACTORY_ROOT/factory.toml"; do
+    [ -f "$f" ] || continue
+    v=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$f" 2>/dev/null \
+        | head -1 | sed 's/[[:space:]]*#.*$//; s/^"//; s/"$//')
+    [ -n "$v" ] && { echo "${v/#\~/$HOME}"; return; }
+  done
+  echo "${2/#\~/$HOME}"
 }
+
+# sed_i <sed args...> <file>: edit a file in place, the same way on BSD and GNU sed.
+sed_i() {
+  local f a; f=$(eval "printf '%s' \"\${$#}\"")   # the last argument
+  local n=$(($# - 1)) args=()
+  for a in "$@"; do [ ${#args[@]} -lt $n ] && args+=("$a"); done
+  sed "${args[@]}" "$f" > "$f.sed.$$" && cat "$f.sed.$$" > "$f" && rm -f "$f.sed.$$"
+}
+# fmt_time <epoch> [format]: format a Unix time (BSD date -r and GNU date -d differ; perl does not).
+fmt_time() { perl -MPOSIX -e 'print strftime($ARGV[1] // "%H:%M", localtime($ARGV[0])), "\n"' "$1" "${2:-%H:%M}"; }
 
 # --- identities -----------------------------------------------------------------------------
 # The factory acts on GitHub as a bot account when one is set up (docs/BOT-SETUP.md): its token
@@ -101,8 +117,14 @@ scrubbed() {
       DOCKER_HOST="$(docker_host)" CI=1 "$@" )
 }
 
-docker_host() { local d; d=$(cfg docker_host "unix://~/.rd/docker.sock"); echo "${d/\~/$HOME}"; }
-work_dir() { local d; d=$(cfg work_dir "~/repos/factory-work"); echo "${d/#\~/$HOME}"; }
+docker_host() {
+  local d; d=$(cfg docker_host "")
+  if [ -z "$d" ]; then
+    if [ -S "$HOME/.rd/docker.sock" ]; then d="unix://$HOME/.rd/docker.sock"; else d="unix:///var/run/docker.sock"; fi
+  fi
+  echo "${d/unix:\/\/~/unix://$HOME}"
+}
+work_dir() { cfg work_dir "~/repos/factory-work"; }
 
 owner() {
   local o; o=$(cfg github_owner "")

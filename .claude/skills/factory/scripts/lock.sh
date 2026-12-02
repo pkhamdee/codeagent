@@ -18,7 +18,7 @@ now=$(date +%s); stale=$(( $(cfg lock_stale_min 120) * 60 ))
 fresh() { [ -n "$holder" ] && [ $((now - since)) -lt "$stale" ]; }
 case "$cmd" in
   acquire) [ -n "$id" ] || die "acquire needs an id"
-    if fresh && [ "$holder" != "$id" ]; then echo "LOCKED by $holder since $(date -r "$since" '+%H:%M') ($(( (now - since) / 60 )) min ago)"; exit 3; fi
+    if fresh && [ "$holder" != "$id" ]; then echo "LOCKED by $holder since $(fmt_time "$since") ($(( (now - since) / 60 )) min ago)"; exit 3; fi
     printf '%s\n%s\n' "$id" "$now" > "$f"; echo "locked by $id" ;;
   steal) [ -n "$id" ] || die "steal needs an id"; printf '%s\n%s\n' "$id" "$now" > "$f"; echo "locked by $id (taken from ${holder:-nobody})" ;;
   release) [ "$holder" = "$id" ] && rm -f "$f"; echo "released" ;;

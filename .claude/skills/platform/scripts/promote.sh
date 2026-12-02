@@ -40,9 +40,9 @@ repo=$(repo_of "$clone"); slug=$(basename "$clone"); f=$(pin_file "$slug" "$env"
 DOCKER_HOST=$(docker_host); export DOCKER_HOST
 timeout_s=$(( $(cfg deploy_timeout_min 10) * 60 ))
 case "$env" in
-  dev)  [ -n "$target" ] || target=origin/$(default_branch "$clone"); host="$slug-dev.localhost" ;;
-  qa)   echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' || die "qa takes a release candidate tag vX.Y.Z-rc.N"; host="$slug-qa.localhost" ;;
-  prod) host="$slug.localhost"
+  dev)  [ -n "$target" ] || target=origin/$(default_branch "$clone") ;;
+  qa)   echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' || die "qa takes a release candidate tag vX.Y.Z-rc.N" ;;
+  prod)
         case "$mode" in
           open)  echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' || die "prod --open takes the candidate QA passed, vX.Y.Z-rc.N" ;;
           after) echo "$target" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "prod --after-merge takes the release tag vX.Y.Z" ;;
@@ -52,7 +52,7 @@ case "$env" in
 esac
 git -C "$clone" fetch -q --tags origin
 sha=$(git -C "$clone" rev-parse "$target^{commit}") || die "cannot resolve $target"
-url="http://$host"
+url=$(app_url "$slug" "$env")
 fleet_lock
 git -C "$FC" fetch -q origin; git -C "$FC" checkout -q main 2>/dev/null; git -C "$FC" reset -q --hard origin/main
 [ -f "$f" ] || die "$slug is not onboarded (no $(basename "$f") in the fleet). Run platform/scripts/onboard.sh $clone (an older fleet layout: migrate-fleet.sh)"
@@ -132,10 +132,10 @@ if [ "$mode" = after ]; then
     failure|error) echo "ALREADY FAILED: an earlier run recorded the failure and handled the rollback"; echo "FAILED prod $target"; exit 1 ;;
   esac
   # The pin this promotion replaced: the prod file as it was before its latest change.
-  prior=$(git -C "$FC" log -2 --format=%H -- "clusters/local/$slug-prod.yaml" | sed -n 2p)
+  prior=$(git -C "$FC" log -2 --format=%H -- "$FLEET_PATH/$slug-prod.yaml" | sed -n 2p)
   if [ -n "$prior" ]; then
-    previous=$(git -C "$FC" show "$prior:clusters/local/$slug-prod.yaml" | pin_commit /dev/stdin prod)
-    prev_digest=$(git -C "$FC" show "$prior:clusters/local/$slug-prod.yaml" | pin_digest /dev/stdin prod)
+    previous=$(git -C "$FC" show "$prior:$FLEET_PATH/$slug-prod.yaml" | pin_commit /dev/stdin prod)
+    prev_digest=$(git -C "$FC" show "$prior:$FLEET_PATH/$slug-prod.yaml" | pin_digest /dev/stdin prod)
   fi
 else
   digest=$(ensure_image "$clone" "$slug" "$sha") || { record failure "no image"; echo "FAILED $env $target"; exit 1; }

@@ -3,13 +3,32 @@
 # factory bot is set up) never shares a file, or a merge conflict, with dev or QA.
 FC="$(work_dir)/_fleet"
 REG=$(cfg registry localhost:30500)
+# Where this cluster's files live in the fleet repo: one directory per cluster, so the Mac's
+# Rancher Desktop and the VPS's k3s can share one fleet repo without touching each other.
+FLEET_PATH=$(cfg fleet_path clusters/local)
+# The domain apps are served under (factory.toml app_domain): <slug>-dev.<domain>,
+# <slug>-qa.<domain>, <slug>.<domain>. "localhost" on a laptop; e.g. <ip>.sslip.io on a server.
+APP_DOMAIN=$(cfg app_domain localhost)
+# A Traefik certificate resolver name (factory.toml tls_resolver) turns on HTTPS with Let's Encrypt.
+TLS_RESOLVER=$(cfg tls_resolver "")
+app_host() { case "$2" in prod) echo "$1.$APP_DOMAIN" ;; *) echo "$1-$2.$APP_DOMAIN" ;; esac; }   # <slug> <env>
+app_url() { if [ -n "$TLS_RESOLVER" ]; then echo "https://$(app_host "$1" "$2")"; else echo "http://$(app_host "$1" "$2")"; fi; }
 ZERO_SHA=0000000000000000000000000000000000000000
 ZERO_DIGEST=sha256:0000000000000000000000000000000000000000000000000000000000000000
-pin_file() { echo "$FC/clusters/local/$1-$2.yaml"; }   # pin_file <slug> <env>
+pin_file() { echo "$FC/$FLEET_PATH/$1-$2.yaml"; }   # pin_file <slug> <env>
 
 # write_pin_file <slug> <env> <owner/repo>: a suspended environment, waiting for its first promotion.
 write_pin_file() {
-  local slug=$1 env=$2 repo=$3
+  local slug=$1 env=$2 repo=$3 host tls=""
+  host=$(app_host "$slug" "$env")
+  if [ -n "$TLS_RESOLVER" ]; then
+    tls="
+        - op: add
+          path: /metadata/annotations
+          value:
+            traefik.ingress.kubernetes.io/router.tls: \"true\"
+            traefik.ingress.kubernetes.io/router.tls.certresolver: $TLS_RESOLVER"
+  fi
   cat > "$(pin_file "$slug" "$env")" <<YAML
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -52,12 +71,19 @@ spec:
         - op: add
           path: /spec/template/spec/containers/0/imagePullPolicy
           value: IfNotPresent
+    # The hostname is the cluster's, not the product's: the same overlay serves under any domain.
+    - target:
+        kind: Ingress
+      patch: |
+        - op: replace
+          path: /spec/rules/0/host
+          value: $host$tls
 YAML
 }
 
 # set_pin <file> <env> <commit> <digest>: point the environment at a commit and image, unsuspended.
 set_pin() {
-  sed -i '' -E \
+  sed_i -E \
     -e "s|^( *commit: )\"[0-9a-f]+\"( # pin: $2 ref)$|\1\"$3\"\2|" \
     -e "s|^( *digest: )\"[^\"]*\"( # pin: $2 image)$|\1\"$4\"\2|" \
     -e "s|^( *suspend: )(true\|false)( # pin: $2 suspend)$|\1false\3|" "$1"

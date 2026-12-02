@@ -7,15 +7,21 @@ permissions:
   contents: read
 jobs:
   test:
-    # macOS: the scripts target the factory's host (bash 3.2, BSD sed).
-    runs-on: macos-latest
+    # Both hosts the factory runs on: a Mac (bash 3.2, BSD tools) and a Linux server (bash 5, GNU tools).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Syntax
         run: for f in .claude/skills/*/scripts/*.sh tests/run.sh; do bash -n "$f"; done
       - name: ShellCheck (errors)
-        run: brew install shellcheck >/dev/null && shellcheck -S error .claude/skills/*/scripts/*.sh tests/run.sh
+        run: |
+          command -v shellcheck >/dev/null || brew install shellcheck >/dev/null
+          shellcheck -S error .claude/skills/*/scripts/*.sh tests/run.sh
       - name: Guard
         run: python3 tests/guard_test.py
       - name: Scripts

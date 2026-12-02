@@ -1,5 +1,7 @@
-# Settings for the factory. Every key is optional; the scripts in
-# .claude/skills/factory/scripts/ read them with a plain `key = value` parse.
+# Settings for the factory. Every key is optional; the scripts read them with a plain
+# `key = value` parse. A machine's own values (its cluster, its Docker, its domain) go in
+# factory.local.toml beside this file, which is not committed and wins over this one.
+# factory.local.toml.example shows the two setups this factory runs on.
 
 # Each product is its own GitHub repository, cloned under work_dir.
 # The clone keeps the conductor's ledger (.factory/ledger.tsv, not committed).
@@ -33,16 +35,24 @@ stage_timeout_min = 90
 # A product is worked by one conductor session at a time. A lock older than this is stale.
 lock_stale_min = 120
 
-# Production: Flux on the local Rancher Desktop cluster.
-# The fleet repo is what Flux syncs; promotion PRs change the pins in it.
+# Production: Flux on this machine's Kubernetes, synced from the fleet repo. Promotion PRs
+# change the pins in it. Override these per machine in factory.local.toml.
 fleet_repo = "factory-fleet"
-kube_context = "rancher-desktop"
-# Rancher Desktop's Docker engine, which k3s also runs on.
-docker_host = "unix://~/.rd/docker.sock"
+# This cluster's directory in the fleet repo (one per cluster, so several can share the repo).
+fleet_path = "clusters/local"
+# The kubectl context the scripts must find. Empty: whatever context is current.
+kube_context = ""
+# Docker for building images. Empty: Rancher Desktop's socket if present, else /var/run/docker.sock.
+docker_host = ""
+# Apps are served at <slug>-dev.<app_domain>, <slug>-qa.<app_domain>, <slug>.<app_domain>.
+app_domain = "localhost"
+# A name here turns on HTTPS with Let's Encrypt through Traefik (needs a public app_domain).
+tls_resolver = ""
+# The image registry in the cluster. nodeport: Docker reaches it through the node's port (a
+# laptop VM); hostnetwork: it listens on the node's own loopback only (a server).
+registry = "localhost:30500"
+registry_mode = "nodeport"
 # How long to wait for Flux to apply a promotion and the rollout to finish.
 deploy_timeout_min = 10
 # How long a product's deploy/smoke.sh may run.
 smoke_timeout_min = 5
-# The image registry inside the cluster (a NodePort on the node, which Docker trusts as localhost).
-# Images are pushed once per commit and every environment pins a digest.
-registry = "localhost:30500"

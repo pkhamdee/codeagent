@@ -13,7 +13,7 @@ DOCKER_HOST=$(docker_host); export DOCKER_HOST
 fleet_lock
 git -C "$FC" fetch -q origin; git -C "$FC" checkout -q -B platform/per-env-files origin/main
 moved=""
-for old in "$FC"/clusters/local/*.yaml; do
+for old in "$FC"/$FLEET_PATH/*.yaml; do
   slug=$(basename "$old" .yaml)
   grep -q "# pin: dev ref" "$old" 2>/dev/null && grep -q "# pin: prod ref" "$old" || continue   # not an old product file
   clone="$(work_dir)/$slug"; [ -d "$clone/.git" ] || die "no clone for $slug at $clone: cannot rebuild its images"
@@ -29,7 +29,7 @@ for old in "$FC"/clusters/local/*.yaml; do
       info "$slug-$env: $commit $digest"
     fi
   done
-  git -C "$FC" rm -q "clusters/local/$slug.yaml"; moved="$moved $slug"
+  git -C "$FC" rm -q "$FLEET_PATH/$slug.yaml"; moved="$moved $slug"
 done
 [ -n "$moved" ] || { git -C "$FC" checkout -q main; echo "nothing to migrate"; exit 0; }
 commit_all "$FC" "fleet: one file per product and environment, images by registry digest"

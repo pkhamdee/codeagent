@@ -161,6 +161,16 @@ is  "a forward-port with a resolved conflict counts as ported" "$(bash "$F/relea
 is  "then the patch candidate is cut from the release branch" "$(bash "$F/release.sh" "$C" patch 0.1.1 2>/dev/null)" v0.1.1-rc.1
 is  "on the release branch's head, not main's" "$(git -C "$C" rev-parse 'v0.1.1-rc.1^{commit}')" "$fixsha"
 
+# ---------------------------------------------------------------- portability and settings
+t=$(mktemp); printf 'one x\ntwo\n' > "$t"; sed_i -E -e 's/x/y/' "$t"
+is "sed_i edits in place, once, on this platform's sed" "$(tr '\n' '|' < "$t")" "one y|two|"
+is "fmt_time formats an epoch without date -r" "$(TZ=UTC fmt_time 1700000000 '%Y-%m-%d %H:%M')" "2023-11-14 22:13"
+L="$FACTORY_ROOT/factory.local.toml"; had=""; [ -f "$L" ] && { had=1; cp "$L" "$L.bak"; }
+printf 'app_domain = "1-2-3-4.sslip.io"\ntls_resolver = "le"\nfleet_path = "clusters/vps"\n' > "$L"
+out=$(bash -c ". '$F/lib.sh'; . '$ROOT/.claude/skills/platform/scripts/fleet-lib.sh'; echo \"\$(app_url web prod) \$(app_url web qa) \$FLEET_PATH \$(cfg merge_method x)\"")
+is "factory.local.toml wins, factory.toml fills the rest" "$out" "https://web.1-2-3-4.sslip.io https://web-qa.1-2-3-4.sslip.io clusters/vps squash"
+if [ -n "$had" ]; then mv "$L.bak" "$L"; else rm -f "$L"; fi
+
 # ---------------------------------------------------------------- brakes
 C=$(newrepo brakes)
 has "the first attempt is counted" "$(bash "$F/attempt.sh" "$C" build:7)" "ATTEMPT 1 of 3"

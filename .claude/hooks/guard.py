@@ -33,13 +33,14 @@ ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().par
 
 
 def cfg(key: str, default: str) -> str:
-    try:
-        for line in (ROOT / "factory.toml").read_text().splitlines():
-            m = re.match(rf'\s*{key}\s*=\s*"?([^"#]*)"?', line)
-            if m:
-                return m.group(1).strip()
-    except OSError:
-        pass
+    for name in ("factory.local.toml", "factory.toml"):
+        try:
+            for line in (ROOT / name).read_text().splitlines():
+                m = re.match(rf'\s*{key}\s*=\s*"?([^"#]*)"?', line)
+                if m and m.group(1).strip():
+                    return m.group(1).strip()
+        except OSError:
+            pass
     return default
 
 

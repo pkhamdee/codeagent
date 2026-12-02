@@ -3,8 +3,8 @@
 #                      running: for every product whose prod pin in the fleet has no Deployment
 #                      recorded yet, tag and publish the release, smoke-test prod, record the
 #                      result, and roll back (or open the rollback for approval) on failure.
-# watch.sh install     run it every 5 minutes with launchd (macOS), logging to
-#                      ~/Library/Logs/codeagent-watch.log
+# watch.sh install     run it every 5 minutes: launchd on macOS (log ~/Library/Logs/codeagent-watch.log),
+#                      a systemd timer on Linux (log: journalctl -u codeagent-watch)
 # watch.sh uninstall   stop that
 # watch.sh status      is it installed, and the last lines of its log
 #
@@ -17,32 +17,65 @@ set -uo pipefail
 F="$(dirname "$0")/../../factory/scripts"; P="$(dirname "$0")"
 LABEL=com.codeagent.factory-watch; PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"; LOG="$HOME/Library/Logs/codeagent-watch.log"
 
+here=$(cd "$P" && pwd)
 case "${1:-once}" in
 install)
-  mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
-  cat > "$PLIST" <<XML
+  if [ "$(uname)" = Darwin ]; then
+    mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
+    cat > "$PLIST" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$(cd "$P" && pwd)/watch.sh</string><string>once</string></array>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$here/watch.sh</string><string>once</string></array>
   <key>StartInterval</key><integer>300</integer>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string><key>HOME</key><string>$HOME</string></dict>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>
 </dict></plist>
 XML
-  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
-  launchctl bootstrap "gui/$(id -u)" "$PLIST" && echo "installed: every 5 minutes, log at $LOG" ;;
+    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
+    launchctl bootstrap "gui/$(id -u)" "$PLIST" && echo "installed: every 5 minutes, log at $LOG"
+  else
+    u=/etc/systemd/system/codeagent-watch
+    cat > "$u.service" <<UNIT
+[Unit]
+Description=codeagent: finish production promotions nobody is watching
+After=network-online.target
+[Service]
+Type=oneshot
+Environment=PATH=$PATH
+Environment=HOME=$HOME
+ExecStart=/bin/bash $here/watch.sh once
+UNIT
+    cat > "$u.timer" <<UNIT
+[Unit]
+Description=codeagent watcher, every 5 minutes
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl daemon-reload && systemctl enable --now codeagent-watch.timer >/dev/null 2>&1 \
+      && echo "installed: every 5 minutes, log: journalctl -u codeagent-watch"
+  fi ;;
 uninstall)
-  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null; rm -f "$PLIST"; echo "uninstalled" ;;
+  if [ "$(uname)" = Darwin ]; then launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null; rm -f "$PLIST"
+  else systemctl disable --now codeagent-watch.timer >/dev/null 2>&1; rm -f /etc/systemd/system/codeagent-watch.{service,timer}; systemctl daemon-reload; fi
+  echo "uninstalled" ;;
 status)
-  if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then echo "installed"; else echo "not installed"; fi
-  [ -f "$LOG" ] && tail -5 "$LOG" ;;
+  if [ "$(uname)" = Darwin ]; then
+    if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then echo "installed"; else echo "not installed"; fi
+    [ -f "$LOG" ] && tail -5 "$LOG"
+  else
+    systemctl is-active codeagent-watch.timer 2>/dev/null | sed 's/^active$/installed/; s/^inactive$/not installed/'
+    journalctl -u codeagent-watch -n 5 --no-pager 2>/dev/null
+  fi ;;
 once)
   [ -d "$FC/.git" ] || exit 0
   git -C "$FC" fetch -q origin 2>/dev/null || { echo "$(date '+%F %T') cannot reach the fleet repo"; exit 0; }
-  for f in $(git -C "$FC" ls-tree --name-only origin/main clusters/local/ | grep -- '-prod\.yaml$'); do
+  for f in $(git -C "$FC" ls-tree --name-only origin/main "$FLEET_PATH/" | grep -- '-prod\.yaml$'); do
     slug=$(basename "$f" -prod.yaml); clone="$(work_dir)/$slug"
     sha=$(git -C "$FC" show "origin/main:$f" | pin_commit /dev/stdin prod)
     suspended=$(git -C "$FC" show "origin/main:$f" | sed -nE 's|^ *suspend: (true\|false) # pin: prod suspend$|\1|p' | head -1)

@@ -1,0 +1,16 @@
+# Copy to factory.local.toml (not committed) and keep the block for this machine.
+
+# --- A laptop: Rancher Desktop on macOS -------------------------------------------------
+# kube_context = "rancher-desktop"
+# fleet_path = "clusters/local"
+# app_domain = "localhost"
+# registry_mode = "nodeport"
+
+# --- A server: k3s on a VPS, reachable from your phone ----------------------------------
+# work_dir = "/data/factory-work"
+# kube_context = "default"
+# docker_host = "unix:///var/run/docker.sock"
+# fleet_path = "clusters/vps"
+# app_domain = "<ip-with-dashes>.sslip.io"
+# tls_resolver = "le"
+# registry_mode = "hostnetwork"
