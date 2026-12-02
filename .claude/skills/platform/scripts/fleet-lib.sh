@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the platform scripts: where a product's environment is pinned in the fleet repo.
 # One file per product and environment, so a prod pin (which needs the owner's review when a
 # factory bot is set up) never shares a file, or a merge conflict, with dev or QA.

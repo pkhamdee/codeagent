@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers for the factory scripts. Sourced, never run. Works on macOS (bash 3.2, BSD
 # tools) and Linux (bash 5, GNU or uutils tools): use sed_i, fmt_time, and no GNU-only flags.
 # The scripts do the mechanical, must-be-exact steps; the factory skill decides when.

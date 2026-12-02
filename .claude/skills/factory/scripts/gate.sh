@@ -14,7 +14,7 @@ fail() { echo "GATE FAILED ($stage): $*"; exit 1; }
 need_sections() {
   local f=$1; shift; local h missing=""
   [ -f "$f" ] || fail "$(basename "$f") does not exist"
-  for h in "$@"; do grep -qiE "^#+[[:space:]]*$h[[:space:]]*\$" "$f" || missing="$missing, $h"; done
+  for h in "$@"; do grep -qiE "^#+[[:space:]]*${h}[[:space:]]*\$" "$f" || missing="$missing, $h"; done
   [ -z "$missing" ] || fail "$(basename "$f") is missing section(s): ${missing#, }"
 }
 # section <file> <heading>: the body under a heading, up to the next heading.
