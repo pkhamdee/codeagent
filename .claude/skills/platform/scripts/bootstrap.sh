@@ -213,6 +213,14 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+    ports:
+      web:
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
     certificatesResolvers:
       $TLS_RESOLVER:
         acme:
