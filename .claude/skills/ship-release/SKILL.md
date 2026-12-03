@@ -75,7 +75,8 @@ What deserves the human's scrutiny, most important first:
 The Later list from the brief.
 
 ## Environments
-dev, QA, and prod URLs; the candidate QA runs; how to roll back (from docs/deployment.md).
+dev, QA, and prod URLs (`bash .claude/skills/platform/scripts/where.sh <slug>` prints them for
+this cluster); the candidate QA runs; how to roll back (from docs/deployment.md).
 
 ## Left for you
 What the factory does not do: publish a package, add a license, provision secrets,

@@ -1,6 +1,6 @@
 ---
 name: platform
-description: The factory's production platform on the local Rancher Desktop cluster. Flux synced from a private fleet repository, one namespace per product and environment (dev, qa, prod), images built once per commit into the cluster's own registry and pinned by digest, promotion by pull request, smoke tests recorded as GitHub Deployments, prod rollback, and a watcher that finishes a production merge when no session is running. Use when setting up or repairing the platform, onboarding a product, promoting or rolling back, or answering what runs where.
+description: The factory's production platform on this machine's Kubernetes cluster (Rancher Desktop on a laptop, k3s on a server). Flux synced from a private fleet repository, one namespace per product and environment (dev, qa, prod), images built once per commit into the cluster's own registry and pinned by digest, promotion by pull request, smoke tests recorded as GitHub Deployments, prod rollback, and a watcher that finishes a production merge when no session is running. Use when setting up or repairing the platform, onboarding a product, promoting or rolling back, or answering what runs where.
 ---
 
 # The platform
@@ -8,16 +8,17 @@ description: The factory's production platform on the local Rancher Desktop clus
 ```
 product repo ──(deploy/overlays/<env> at a pinned commit)──┐
                                                            ▼
-fleet repo clusters/local/<slug>-<env>.yaml ──► Flux ──► <slug>-dev   http://<slug>-dev.localhost
-   (one file per environment; a pin changes                ► <slug>-qa    http://<slug>-qa.localhost
-    only by pull request)                                  ► <slug>-prod  http://<slug>.localhost
-image localhost:30500/<slug>@sha256:…  built once per commit, kept in the cluster's registry
+fleet repo <fleet_path>/<slug>-<env>.yaml ──► Flux ──► <slug>-dev   <slug>-dev.<app_domain>
+   (one file per environment; a pin changes               ► <slug>-qa    <slug>-qa.<app_domain>
+    only by pull request)                                 ► <slug>-prod  <slug>.<app_domain>
+image <registry>/<slug>@sha256:…  built once per commit, kept in the cluster's registry
 ```
 
-- **Cluster**: kube context `rancher-desktop` (k3s on Docker). Traefik, k3s's bundled ingress, serves `*.localhost` on port 80.
-- **Flux** syncs `clusters/local` of the fleet repo (`<owner>/<fleet_repo>`, private, `main` protected). Nothing else installs workloads.
-- **Per product and environment**, `clusters/local/<slug>-<env>.yaml` holds a GitRepository (the product repo at a pinned commit, read with a per-product deploy key) and a Kustomization (`./deploy/overlays/<env>`, `prune`, `wait`, the image pin). Lines ending `# pin: <env> ref|image|suspend` are the only ones a promotion changes. A new environment stays suspended until its first promotion. One file per environment means a prod pin never conflicts with a dev promotion, and with a factory bot it is the file whose changes need the owner's review (`CODEOWNERS`).
-- **Images** live in a registry inside the cluster (`factory-registry`, a NodePort the Docker engine trusts as `localhost:30500`, with its own volume). `ensure_image` builds the image for a commit once, pushes it, and returns its digest; an image that exists is never rebuilt. Every environment pins that digest, so QA and prod run the same bytes, and a pruned Docker engine pulls them back.
+- **This machine's facts** come from `factory.local.toml` over `factory.toml`: the cluster, the Docker socket, `fleet_path`, `app_domain`, `tls_resolver`, the registry. `scripts/where.sh [slug]` prints them, with a product's three URLs. Never assume `localhost`.
+- **Cluster**: k3s, with its bundled Traefik as the ingress. On a laptop apps are served at `http://<slug>.localhost`; on a server, at `https://<slug>.<app_domain>` with Let's Encrypt certificates (`tls_resolver`) and HTTP redirected to HTTPS.
+- **Flux** syncs `<fleet_path>` of the fleet repo (`<owner>/<fleet_repo>`, private, `main` protected). Several clusters share the repo, one directory each. Nothing else installs workloads.
+- **Per product and environment**, `<fleet_path>/<slug>-<env>.yaml` holds a GitRepository (the product repo at a pinned commit, read with a per-product deploy key) and a Kustomization (`./deploy/overlays/<env>`, `prune`, `wait`, the image pin, and patches that set the Ingress host and, with TLS, merge in Traefik's annotations). Lines ending `# pin: <env> ref|image|suspend` are the only ones a promotion changes. A new environment stays suspended until its first promotion. One file per environment means a prod pin never conflicts with a dev promotion, and with a factory bot it is the file whose changes need the owner's review (`CODEOWNERS`).
+- **Images** live in a registry inside the cluster (`factory-registry`, with its own volume; reached as `localhost:30500` through a NodePort on a laptop, or bound to the node's loopback on a server, so it is never public). `ensure_image` builds the image for a commit once, pushes it, and returns its digest; an image that exists is never rebuilt. Every environment pins that digest, so QA and prod run the same bytes, and a pruned Docker engine pulls them back.
 
 ## Scripts
 
@@ -25,7 +26,8 @@ Run from the factory root. All are safe to run again.
 
 | Script | Does |
 |---|---|
-| `scripts/bootstrap.sh` | Installs Flux from the fleet repo (created private if missing), protects its `main`, installs the registry, clones the fleet to `<work_dir>/_fleet`. Refuses if a different Flux is installed. |
+| `scripts/where.sh [slug]` | Prints this machine's platform facts and a product's URLs. Read-only; agents may run it. |
+| `scripts/bootstrap.sh` | Installs Flux by fleet pull request (the fleet repo is created private if missing, its `main` protected), the registry, and HTTPS when `tls_resolver` is set; clones the fleet to `<work_dir>/_fleet`. Refuses if a different Flux is installed. |
 | `scripts/onboard.sh <clone>` | Deploy key (private half only in the cluster), and the product's three fleet files, by fleet PR. |
 | `scripts/promote.sh <clone> dev [commit]` | Pins dev to a commit on main (default: main's head). |
 | `scripts/promote.sh <clone> qa vX.Y.Z-rc.N` | Pins QA to a release candidate. |
@@ -46,25 +48,24 @@ A promotion makes sure the image is in the registry, lands the pin by fleet PR, 
 - **`NO ROLLBACK TARGET`**: prod's first release; the failed version keeps serving. Fix forward.
 - **`ROLLBACK FAILED`**: prod needs a human now.
 
-A rollback moves manifests and image back, never data: a product with a database must keep migrations backward compatible, which `deploy-pipeline` requires. By hand: open a fleet PR that sets the prod file's pins to an earlier release's commit and digest (`git log -p -- clusters/local/<slug>-prod.yaml` in the fleet has every one).
+A rollback moves manifests and image back, never data: a product with a database must keep migrations backward compatible, which `deploy-pipeline` requires. By hand: open a fleet PR that sets the prod file's pins to an earlier release's commit and digest (`git log -p -- <fleet_path>/<slug>-prod.yaml` in the fleet has every one).
 
 ## The watcher
 
-Merging the production pull request deploys at once, through Flux, whether or not a conductor session is alive to check it. `watch.sh once` looks at every product's prod pin on the fleet's `main`; where the pinned commit is a release candidate with no prod Deployment recorded, it runs `release.sh final` and `promote.sh --after-merge` itself. Both are safe to run twice, so a conductor that is alive and the watcher cannot trip each other: the second gets `ALREADY LIVE` or `ALREADY FAILED`. `watch.sh install` runs it every five minutes with launchd. The human installs it; it is not on by default.
+Merging the production pull request deploys at once, through Flux, whether or not a conductor session is alive to check it. `watch.sh once` looks at every product's prod pin on the fleet's `main`; where the pinned commit is a release candidate with no prod Deployment recorded, it runs `release.sh final` and `promote.sh --after-merge` itself. Both are safe to run twice, so a conductor that is alive and the watcher cannot trip each other: the second gets `ALREADY LIVE` or `ALREADY FAILED`. `watch.sh install` runs it every five minutes (launchd on macOS, a systemd timer on Linux). The human installs it; it is not on by default.
 
 ## What runs where
 
 ```bash
 flux get kustomizations -A                                  # every environment, its revision, Ready
 gh api repos/<repo>/deployments --jq '.[] | "\(.environment) \(.description) \(.sha[0:12])"'
-git -C ~/repos/factory-work/_fleet log --oneline -- clusters/local/<slug>-prod.yaml   # every prod promotion and rollback
+git -C <work_dir>/_fleet log --oneline -- <fleet_path>/<slug>-prod.yaml   # every prod promotion and rollback
 kubectl -n <slug>-<env> get deploy,pods,ingress
-curl -s http://localhost:30500/v2/<slug>/tags/list          # from inside the node; from the Mac: http://<node-ip>:30500
+curl -s http://localhost:30500/v2/<slug>/tags/list          # on the node (a laptop VM: http://<node-ip>:30500 from the host)
 ```
 
 ## Human-only
 
-- Removing a product from the cluster: delete its three `clusters/local/<slug>-*.yaml` files by fleet PR (Flux prunes the namespaces), then `kubectl -n flux-system delete secret <slug>-deploy-key` and the repo's deploy key.
+- Removing a product from the cluster: delete its three `<fleet_path>/<slug>-*.yaml` files by fleet PR (Flux prunes the namespaces), then `kubectl -n flux-system delete secret <slug>-deploy-key` and the repo's deploy key.
 - Reinstalling Flux, changing the fleet repo's protection, installing the watcher, setting up the bot.
-- Re-bootstrapping Flux pushes to the fleet repo's `main` directly, which its protection refuses. Disable the ruleset first, then run `bootstrap.sh`, which puts it back.
 - The registry holds every image ever promoted. It has deletes enabled; pruning old ones is by hand.

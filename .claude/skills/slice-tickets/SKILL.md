@@ -1,6 +1,6 @@
 ---
 name: slice-tickets
-description: Stage 3 of the factory. Break the spec into tracer-bullet tickets with blocking edges, starting with a walking skeleton that carries the check command and the verification harness. Use when the factory conductor starts a tickets run, or when asked to slice a spec into tickets.
+description: Factory stage after the security review. Break the spec into tracer-bullet tickets with blocking edges, starting with a walking skeleton that carries the check command and the verification harness. Use when the factory conductor starts a tickets run, or when asked to slice a spec into tickets.
 ---
 
 # Slice the tickets

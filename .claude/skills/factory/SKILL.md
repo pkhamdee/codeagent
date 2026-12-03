@@ -14,13 +14,13 @@ idea ─► frame ─► ⏸1 brief PR ─► spec ─► ⏸2 spec PR ─► se
                          └── failures ┘ (as new ticket issues)
 ```
 
-Paths. `F=.claude/skills/factory/scripts`, `P=.claude/skills/platform/scripts`, run from the factory root. Settings are in `factory.toml`. `<clone>` is the product's local clone (`~/repos/factory-work/<slug>`), `<repo>` its `owner/name`. `. $F/lib.sh` gives you `ledger` and `carry`.
+Paths. `F=.claude/skills/factory/scripts`, `P=.claude/skills/platform/scripts`, run from the factory root. Settings are in `factory.toml`. `<clone>` is the product's local clone (`~/repos/factory-work/<slug>`), `<repo>` its `owner/name`. `. $F/lib.sh` gives you `ledger` and `carry`. `bash $P/where.sh <slug>` prints this machine's facts and the product's three URLs (`url_dev`, `url_qa`, `url_prod`): use those, never an assumed `localhost`.
 
 ## 0. Start or resume
 
 - **`/factory status`**: for each clone under the work dir (skip `_fleet`), print slug, repo, `ledger stage`, `ledger checkpoint.pending` if set, open ticket count, and the last Deployment per environment. Stop.
 - **A slug whose clone exists**: resume. Read the ledger (`ledger <clone> show`). If `checkpoint.pending` is set, go to "Waiting on a checkpoint" below. Otherwise continue at `stage`, checking GitHub first: a merged PR or a closed issue means that step is done.
-- **`/factory release <slug> [version]`** or **`/factory hotfix <slug> <X.Y.Z> "<fix>"`**: section 13 or 14. Both need the product's clone and a finished earlier run (`ledger stage released`, or no stage in progress).
+- **`/factory release <slug> [version]`** or **`/factory hotfix <slug> <X.Y.Z> "<fix>"`**: `references/modes.md`. Both need the product's clone and a finished earlier run (`ledger stage released`, or no stage in progress).
 - **Idea text or an idea file**: if text, write `ideas/inbox/<slug>.md` in the format of `ideas/TEMPLATE.md` (title from the text; `repo:` only if the human named one). Then `bash $F/provision.sh <idea.md>`. It checks Docker, and prints the clone and the mode: `new` (repo created here) or `feature` (an existing repo, so its code is researched first). Move the idea file to `ideas/accepted/`. `ledger <clone> set stage frame`.
 
 **Take the lock** before touching a clone, in every mode: make up a session id once (`conductor-<6 random characters>`) and `bash $F/lock.sh <clone> acquire <id>`. `LOCKED by ...`: another session is working this product; tell the human and stop (they may say it is dead: `lock.sh <clone> steal <id>`). Acquire again with the same id at each checkpoint to keep it fresh, and `release` when the line finishes or stops.
@@ -40,6 +40,7 @@ For a stage with skill `<skill>`, branch `<branch>`, gate `<stage>`:
    Branch: <branch>   (checked out for you; commit here)
    Stage: <stage>, attempt <n> of <max_attempts>
    Ticket: #<n> <url>                      (build only)
+   Base: <branch>                          (only when the branch lands somewhere other than main: a hotfix)
    Carried forward:                        (the output of `carry <clone> <stage or ticket#>`; omit when empty)
    <lines>
    Human direction: <the human's words, verbatim>   (only when revising after a checkpoint)
@@ -111,7 +112,7 @@ If the session ended while waiting, `/factory <slug>` resumes here: run `checkpo
 
 ## 5. Security review, and checkpoint 3
 
-- `bash $F/branch.sh <clone> factory/security`. Start the `security-architect` seat with the clone, `.factory/brief.md`, `.factory/spec.md`, `GLOSSARY.md`, `.factory/research.md` if present, the deployment context (local k3s, Traefik on `*.localhost`, one namespace per environment), carried facts (`carry <clone> security`), and the output path `.factory/security-review.md`. Commit what it wrote (`git -C <clone> add .factory/security-review.md && git -C <clone> commit -m "security: threat model and mandatory controls"`), gate `security`, `land.sh ... --checkpoint`.
+- `bash $F/branch.sh <clone> factory/security`. Start the `security-architect` seat with the clone, `.factory/brief.md`, `.factory/spec.md`, `GLOSSARY.md`, `.factory/research.md` if present, the deployment context (the output of `where.sh <slug>`: k3s behind Traefik, one namespace per environment, the app's URLs and whether TLS is on), carried facts (`carry <clone> security`), and the output path `.factory/security-review.md`. Commit what it wrote (`git -C <clone> add .factory/security-review.md && git -C <clone> commit -m "security: threat model and mandatory controls"`), gate `security`, `land.sh ... --checkpoint`.
 - PR body: the verdict; each Critical finding (what, the attack, the required design change); each Important finding in one line; the count of required controls; the advisories, saying they are **not built unless the human asks** (a `/revise` that names them, or a note on merge).
 - Extra answer lines: "**Accept a critical risk:** comment `/accept-risk <your reason>`, then merge." and "**Revise:** `/revise <notes>` sends your notes back to the spec stage."
 - `REVISE` here means the spec changes: close this PR with a comment "Superseded by the spec revision.", run the spec stage again on `factory/spec-<k>` with the notes as Human direction, and go through checkpoint 2 again, then a fresh security review and checkpoint 3.
@@ -149,10 +150,7 @@ After any later merge to `main` (a fix after QA or a rejection), promote dev aga
 1. Runner with `ship-release` on `factory/ship`, with `carry <clone> ship`. Gate `ship` prints `VERSION <X.Y.Z>`; land.
 2. `bash $F/release.sh <clone> candidate <X.Y.Z>` prints `vX.Y.Z-rc.N`.
 3. `bash $P/promote.sh <clone> qa vX.Y.Z-rc.N`. `LIVE qa`: go to 11.
-4. `FAILED qa`: `bash $F/attempt.sh <clone> qa:<X.Y.Z>` counts the failed candidate; `EXHAUSTED` stops the line. Otherwise **triage first**: start a stage-runner with the `diagnose` skill, no branch, whose prompt gives the promote output and asks for one line in its hand-back: `CLASS product|deployment|environment` with the evidence. Then:
-   - **product** (the app misbehaves in QA): you file the issue yourself, so nothing depends on a runner remembering: `gh issue create -R <repo> --title "QA: <what failed> in vX.Y.Z-rc.N" --label factory:ticket --label factory:qa --label ready-for-agent --parent <spec#> --body-file <file>`, where the body has `## What to build` (the failure, the exact smoke output, what the brief requires) and `## Acceptance criteria` (`- [ ] a test reproduces the failure and passes`, `- [ ] deploy/smoke.sh passes against QA`). Then the build loop (7) for it, verify (8), promote dev, and a new candidate (step 2). The issue closes when its fix merges.
-   - **deployment** (manifests, image, smoke script): rerun the deploy runner on `factory/deploy-<k>` with the output, land, promote dev, new candidate.
-   - **environment** (the cluster, the network, an outside service): no code change fixes it. Stop the line and tell the human the evidence; QA keeps the failed candidate.
+4. `FAILED qa`: read `references/modes.md`, "When QA fails", and follow it: count the failed candidate, triage it (product, deployment, or environment), and only then fix.
 
 ## 11. Checkpoint 4, production
 
@@ -160,7 +158,7 @@ Open the production pull request in the fleet repo: `bash $P/promote.sh <clone> 
 
 - the release note's Attention section (`.factory/RELEASE.md`), in full;
 - **what QA settled since ship ran**: compare each Attention item with the QA result and the ledger, and say which are now proven;
-- QA: the candidate, `http://<slug>-qa.localhost`, its smoke result;
+- QA: the candidate, its URL (`url_qa`), its smoke result;
 - what prod runs now (`gh api repos/<repo>/deployments --jq '[.[] | select(.environment=="prod")][0]'`). If prod has never run this product, say plainly: **there is no rollback target**; a failed prod smoke test leaves this release serving until a fix-forward;
 - the answer lines, with: "**Approve:** merge. Flux deploys it at once; the factory then tags `vX.Y.Z`, publishes the GitHub Release, and smoke-tests prod." and "**Reject:** comment `/reject <your notes>`, then close. Your notes become ticket issues."
 
@@ -180,7 +178,7 @@ Then wait (section 2). On:
 Runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory root, which the human commits). Then close the spec issue with a comment naming the release, set `ledger stage released`, and give the human:
 
 ```
-<title> v<X.Y.Z> is live: http://<slug>.localhost
+<title> v<X.Y.Z> is live: <url_prod>
 - Repo: https://github.com/<repo>  (release, issues, PRs)
 - Checkpoints: brief ✓  spec ✓  security ✓ (critical: N, accepted risks: N)  production ✓  (revisions: N)
 - Tickets: N built, N given up   Verify cycles: N   QA candidates: N   Gate failures: N
@@ -188,25 +186,9 @@ Runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory r
 - Read first: the release's Attention section, then learnings/<slug>.md
 ```
 
-## 13. Release mode: `/factory release <slug> [version]`
+## 13. Release mode and hotfix mode
 
-Release what is on `main` now, proven first, without building anything new. Use it after changes landed on `main` outside a full run (a forward-port, a human's own PR).
-
-1. `git -C <clone> fetch --tags`; the last release is `git -C <clone> tag -l 'v*' --sort=-v:refname | grep -vE -- '-rc\.' | head -1`. If `git -C <clone> log --oneline <last>..origin/main` is empty, say there is nothing to release and stop. Otherwise show the human that list in two lines.
-2. Verify (section 8) on `factory/verify-r<k>`. Not VERIFIED: the filed tickets go through the build loop (7) and verify again, as in a full run.
-3. Promote dev (`promote.sh <clone> dev`). FAILED: the deploy path of section 9.
-4. Ship (section 10.1), with Carried forward naming the version if the human gave one (`ledger set direction.release "release as v<version>"`), else the ship runner picks it by its versioning rules. Then candidate, QA, and checkpoint 4 (sections 10 and 11), the retro (12).
-
-## 14. Hotfix mode: `/factory hotfix <slug> <X.Y.Z> "<fix>"`
-
-A patch on a release series, built and shipped from `release/<major>.x` without anything new from `main`, and forward-ported to `main` before it ships (the one rule: a fix on a release branch must also land on `main`, or the next release regresses it). `rb=release/<major of X>.x`.
-
-1. **Check.** `origin/<rb>` exists; `X.Y.Z` has a patch number above 0, is not tagged, and is newer than the newest `vX.*` release (`release.sh` refuses otherwise, so read its error rather than guessing). `ledger <clone> set hotfix "<X.Y.Z> <rb>"` and `ledger set direction.hotfix "<the human's words, verbatim>"`.
-2. **The issue.** Make sure the label exists (`gh label create factory:hotfix -R <repo> --color b60205 --description "A patch built on a release branch and forward-ported to main" --force`), then file it: `gh issue create -R <repo> --title "Hotfix v<X.Y.Z>: <fix>" --label factory:ticket --label factory:hotfix --label ready-for-agent --body-file <file>`, body with `## What to build` (the human's words, and that this is a patch on `<rb>`) and `## Acceptance criteria` (`- [ ] a test reproduces the defect and passes`, `- [ ] the smallest change that fixes it: no refactor, no feature`).
-3. **Build on the release branch.** `bash $F/branch.sh <clone> hotfix/<n>-<slug> <rb>`. Runner with `build-ticket`, the ticket, and Carried forward. Gate `bash $F/gate.sh build <clone> hotfix/<n>-<slug> <n> <rb>`. Land into the release branch: `land.sh <clone> hotfix/<n>-<slug> "Hotfix v<X.Y.Z>: <fix>" <body> --base <rb>`, body `Part of #<n> (closes on main with the forward-port)`.
-4. **Ship notes on the release branch.** `branch.sh <clone> hotfix/ship-<X.Y.Z> <rb>`, runner with `ship-release` and Carried forward "patch release v<X.Y.Z> on <rb>". Gate `ship ... <rb>`, land `--base <rb>`.
-5. **Forward-port.** `bash $F/forward-port.sh <clone> <major> --closes <n>`. It cherry-picks every release-branch commit `main` lacks and lands them on `main` by pull request (rebase-merged, so `git cherry` recognises each). `CONFLICT`: a runner with `build-ticket` on `forward/release-<major>.x`, Human direction "resolve this cherry-pick conflict so main gets the same fix, keeping main's newer code; then git cherry-pick --continue", then run `forward-port.sh` again. Afterwards `release.sh <clone> unported <major>` prints nothing. Promote dev, since `main` changed.
-6. **Patch candidate, QA, production.** `bash $F/release.sh <clone> patch <X.Y.Z>` (refuses while anything is unported) prints `vX.Y.Z-rc.N`, tagged on the release branch's head. Then QA (section 10.3; a failure is triaged as in 10.4, and a product fix goes through steps 2 to 5 again on the same release branch) and checkpoint 4 (section 11), and the retro.
+`/factory release <slug> [version]` releases what is on `main` without building anything new. `/factory hotfix <slug> <X.Y.Z> "<fix>"` patches a release series from `release/<major>.x` and forward-ports the fix to `main`. Both are in `references/modes.md`: read it when one is asked for, then follow it.
 
 ## Rules for the conductor
 

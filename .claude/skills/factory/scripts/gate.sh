@@ -94,10 +94,10 @@ tickets)
   committed ;;
 build)
   [ -n "$ticket" ] || fail "usage: gate.sh build <clone> <branch> <ticket#>"
-  state=$(gh issue view "$ticket" -R "$repo" --json state,body --jq '.state')
-  [ "$state" = OPEN ] || fail "issue #$ticket is not open"
+  issue=$(gh issue view "$ticket" -R "$repo" --json state,body) || fail "cannot read issue #$ticket"
+  [ "$(echo "$issue" | jq -r .state)" = OPEN ] || fail "issue #$ticket is not open"
   [ "$(ahead "$clone" "$branch" "$base")" != 0 ] || fail "branch $branch has no commits that are not on ${base:-main}"
-  unticked=$(gh issue view "$ticket" -R "$repo" --json body --jq '.body' | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -E '\(ruling: [^)]{10,}\)' | head -3)
+  unticked=$(echo "$issue" | jq -r .body | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -E '\(ruling: [^)]{10,}\)' | head -3)
   [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria. Tick each, or end it with '(ruling: <why it stands unmet>)': $unticked"
   committed
   # The review is on record, for exactly the code being landed.
@@ -141,6 +141,9 @@ deploy)
       || fail "deploy/overlays/$env: containers must set imagePullPolicy: IfNotPresent (the image is pinned by digest from the cluster's registry)"
     grep -qE "^[[:space:]]*image: $slug\$" /tmp/factory-$$-$env.yaml \
       || fail "deploy/overlays/$env: the product's container must use 'image: $slug' with no registry and no tag (Flux sets both at promotion)"
+    # The fleet sets each environment's hostname by replacing the first Ingress rule's host.
+    awk '/^kind: Ingress$/{i=1} /^---$/{i=0} i && /^[[:space:]]*- host: /{f=1} END{exit !f}' /tmp/factory-$$-$env.yaml \
+      || fail "deploy/overlays/$env needs an Ingress whose first rule has a host (the platform sets the real hostname at promotion)"
     rm -f /tmp/factory-$$-$env.yaml
   done
   grep -qE '^## Rollback' "$clone/docs/deployment.md" || fail "docs/deployment.md needs a '## Rollback' section"

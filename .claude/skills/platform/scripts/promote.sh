@@ -57,10 +57,6 @@ fleet_lock
 git -C "$FC" fetch -q origin; git -C "$FC" checkout -q main 2>/dev/null; git -C "$FC" reset -q --hard origin/main
 [ -f "$f" ] || die "$slug is not onboarded (no $(basename "$f") in the fleet). Run platform/scripts/onboard.sh $clone (an older fleet layout: migrate-fleet.sh)"
 
-deployment_state() { # the state of the latest Deployment of <sha> to this env, or nothing
-  local id; id=$(gh api "repos/$repo/deployments?environment=$env&sha=$1" --jq '.[0].id // empty' 2>/dev/null)
-  [ -n "$id" ] && gh api "repos/$repo/deployments/$id/statuses" --jq '.[0].state // empty' 2>/dev/null
-}
 record() { # record <state> <description> [sha] [what]
   local id s=${3:-$sha} what=${4:-$target} prod=false
   [ "$env" = prod ] && prod=true
@@ -127,7 +123,7 @@ fi
 
 if [ "$mode" = after ]; then
   [ "$(pin_commit "$f" prod)" = "$sha" ] || die "prod's pin on the fleet's main is $(pin_commit "$f" prod), not $sha. Has the human merged the production pull request?"
-  case "$(deployment_state "$sha")" in
+  case "$(deployment_state "$repo" prod "$sha")" in
     success) echo "ALREADY LIVE: an earlier run proved it"; echo "LIVE prod $target ($sha) at $url"; exit 0 ;;
     failure|error) echo "ALREADY FAILED: an earlier run recorded the failure and handled the rollback"; echo "FAILED prod $target"; exit 1 ;;
   esac

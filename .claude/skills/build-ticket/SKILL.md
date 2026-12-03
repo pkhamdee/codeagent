@@ -1,6 +1,6 @@
 ---
 name: build-ticket
-description: Stage 4 of the factory. Build exactly one ticket (a GitHub issue) test-first on its issue branch, get it reviewed by a fresh reviewer, fix what the review finds, and commit for the conductor to land as a pull request. Use when the factory conductor starts a build run for a ticket, or when asked to build a ticket.
+description: Factory stage, once per ticket. Build exactly one ticket (a GitHub issue) test-first on its issue branch, get it reviewed by a fresh reviewer, fix what the review finds, and commit for the conductor to land as a pull request. Use when the factory conductor starts a build run for a ticket, or when asked to build a ticket.
 ---
 
 # Build one ticket
@@ -16,12 +16,12 @@ Read, in this order:
 1. The ticket: `gh issue view <n> -R <repo> --json number,title,body,comments`. Comments may hold an earlier attempt's notes, a gate failure, or a finding another ticket's review left for this one. Treat those as requirements. Your prompt's Carried forward lines are too.
 2. `.factory/spec.md` and `.factory/security-review.md` (Mandatory controls): Global constraints, Testing decisions, and the Implementation decisions for the parts this ticket touches.
 3. `GLOSSARY.md`.
-4. The last rows of `.factory/decisions.tsv`, `git -C <product> log --oneline -15`, and `git -C <product> log --oneline origin/main..HEAD` (commits an earlier attempt left on this branch).
+4. The last rows of `.factory/decisions.tsv`, `git -C <product> log --oneline -15`, and `git -C <product> log --oneline origin/<base>..HEAD` (commits an earlier attempt left on this branch).
 5. The code this ticket touches. Read until you can say how those parts work today.
 
 If the tree is dirty from a dead run, look at the changes. Keep what this ticket needs and its tests prove. Discard the rest with `git checkout` or `git stash drop`. Log which.
 
-Record `BASE=$(git -C <product> merge-base HEAD origin/main)`. The review needs it. Stay on the branch you were given.
+`<base>` is the branch yours lands on: `main`, unless your prompt has a `Base:` line (a hotfix lands on `release/<major>.x`). Record `BASE=$(git -C <product> merge-base HEAD origin/<base>)`. The review needs it. Stay on the branch you were given.
 
 Run `bash .factory/check.sh` before you change anything (for ticket 01 it does not exist yet). If it is red, fixing it is your first unit. Never build on a red base.
 
@@ -89,7 +89,7 @@ Only after a clean review, or a ruling on every open finding:
 3. Log the ticket: commit range, review outcome, evidence path, `#<n>`.
 4. Write the pull request description to `.factory/out/pr-body.md` (ignored by git): what changed for the user, how it was proved (the evidence path and the check), the review outcome, and any ruling the human should see. The conductor puts `Closes #<n>` above it.
 5. Commit everything on the branch. `git -C <product> status --porcelain` must print nothing.
-6. Run the gate yourself: `bash .claude/skills/factory/scripts/gate.sh build <clone> <branch> <n>` from the factory root. It must print `PASS build`.
+6. Run the gate yourself: `bash .claude/skills/factory/scripts/gate.sh build <clone> <branch> <n> [base]` from the factory root (give the base when it is not `main`). It must print `PASS build`.
 
 If you cannot finish, leave unmet criteria unticked. Commit work that is green, log exactly what blocks you and what you tried, and add the same as a comment on the issue (`gh issue comment <n> -R <repo> --body-file <file>`). The next attempt continues on this branch and starts from your log.
 

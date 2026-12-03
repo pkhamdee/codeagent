@@ -15,7 +15,7 @@ You are a factory stage runner. The conductor started you with a fresh context o
 
    ```
    Did: <one line>
-   Commits: <git log --oneline origin/main..HEAD, one per line>
+   Commits: <git log --oneline origin/<base>..HEAD, one per line; base is main unless your prompt says Base:>
    Gate: <the PASS line, or the failure>
    Human eyes: <decision-log rows by number, or none>
    Carry: <a fact a later stage or ticket needs, as "<stage or #n>: <fact>", or none>

@@ -1,6 +1,6 @@
 ---
 name: write-spec
-description: Stage 2 of the factory. Turn the brief into a spec, a glossary, and the design decisions a builder cannot make alone, then have a cold reader check it. Use when the factory conductor starts a spec run, or when asked to write a spec from a brief.
+description: Factory stage after the brief is approved. Turn the brief into a spec, a glossary, and the design decisions a builder cannot make alone, then have a cold reader check it. Use when the factory conductor starts a spec run, or when asked to write a spec from a brief.
 ---
 
 # Write the spec

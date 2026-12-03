@@ -1,6 +1,6 @@
 ---
 name: frame-idea
-description: Stage 1 of the factory. Turn a raw idea into a brief with a falsifiable definition of done, by interviewing the idea instead of the human. Use when the factory conductor starts a frame run, or when asked to frame an idea.
+description: Factory stage, first. Turn a raw idea into a brief with a falsifiable definition of done, by interviewing the idea instead of the human. Use when the factory conductor starts a frame run, or when asked to frame an idea.
 ---
 
 # Frame the idea

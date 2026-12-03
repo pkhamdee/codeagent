@@ -23,10 +23,16 @@ write_pin_file() {
   local slug=$1 env=$2 repo=$3 host tls=""
   host=$(app_host "$slug" "$env")
   if [ -n "$TLS_RESOLVER" ]; then
+    # A merge patch: it adds to the Ingress's annotations and keeps the product's own.
     tls="
-        - op: add
-          path: /metadata/annotations
-          value:
+    - target:
+        kind: Ingress
+      patch: |
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata:
+          name: any
+          annotations:
             traefik.ingress.kubernetes.io/router.tls: \"true\"
             traefik.ingress.kubernetes.io/router.tls.certresolver: $TLS_RESOLVER"
   fi

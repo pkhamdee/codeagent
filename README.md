@@ -145,7 +145,7 @@ factory.local.toml.example this machine's settings (cluster, Docker, domain); co
 CLAUDE.md                  rules every run follows
 .claude/skills/factory/    the conductor and its scripts: provision, branch, gate, land, checkpoint,
                            release, forward-port, attempt, lock, timer
-.claude/skills/platform/   production: bootstrap, onboard, promote, watch, bot (Flux, k3s or Rancher Desktop)
+.claude/skills/platform/   production: bootstrap, onboard, promote, watch, where, bot (Flux, k3s or Rancher Desktop)
 .claude/skills/            stage skills and discipline skills
 .claude/agents/            stage-runner, reviewer, cold-reader, adversary, security-architect
 .claude/hooks/guard.py     the brake

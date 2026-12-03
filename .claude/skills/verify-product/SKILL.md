@@ -1,6 +1,6 @@
 ---
 name: verify-product
-description: Stage 5 of the factory. Prove the finished product against the brief's done predicates by driving it like a user, then let adversaries try to break it, and file a GitHub issue for every proven failure. Use when the factory conductor starts a verify run, or when asked whether a product is really done.
+description: Factory stage after the last ticket. Prove the finished product against the brief's done predicates by driving it like a user, then let adversaries try to break it, and file a GitHub issue for every proven failure. Use when the factory conductor starts a verify run, or when asked whether a product is really done.
 ---
 
 # Verify the product

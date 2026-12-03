@@ -215,12 +215,14 @@ unported() {
   done
 }
 
-# qa_passed <clone> <sha>: QA's latest Deployment of exactly this commit succeeded.
-qa_passed() {
-  local repo id; repo=$(repo_of "$1")
-  id=$(gh api "repos/$repo/deployments?environment=qa&sha=$2" --jq '.[0].id // empty' 2>/dev/null)
-  [ -n "$id" ] && [ "$(gh api "repos/$repo/deployments/$id/statuses" --jq '.[0].state // empty' 2>/dev/null)" = success ]
+# deployment_state <owner/repo> <env> <sha>: the state of the latest Deployment of exactly this
+# commit to the environment (success, failure, ...), or nothing when there is none.
+deployment_state() {
+  local id; id=$(gh api "repos/$1/deployments?environment=$2&sha=$3" --jq '.[0].id // empty' 2>/dev/null)
+  [ -n "$id" ] && gh api "repos/$1/deployments/$id/statuses" --jq '.[0].state // empty' 2>/dev/null
 }
+# qa_passed <clone> <sha>: QA's latest Deployment of exactly this commit succeeded.
+qa_passed() { [ "$(deployment_state "$(repo_of "$1")" qa "$2")" = success ]; }
 
 # wait_checks <repo> <pr> <branch> <clone>: wait until every check on the PR is done.
 # Prints nothing and returns 0 when all passed; prints the reason and returns 1 otherwise.

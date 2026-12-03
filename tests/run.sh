@@ -163,6 +163,35 @@ is  "a forward-port with a resolved conflict counts as ported" "$(bash "$F/relea
 is  "then the patch candidate is cut from the release branch" "$(bash "$F/release.sh" "$C" patch 0.1.1 2>/dev/null)" v0.1.1-rc.1
 is  "on the release branch's head, not main's" "$(git -C "$C" rev-parse 'v0.1.1-rc.1^{commit}')" "$fixsha"
 
+# ---------------------------------------------------------------- forward-port
+C=$(newrepo fp); R=tester/fp
+git -C "$C" push -q origin main:release/0.x
+db "d['issues'].append({'repo':'$R','number':40,'state':'OPEN','title':'Hotfix','labels':[],'body':''})"
+git -C "$C" fetch -q origin; git -C "$C" checkout -q -B hf origin/release/0.x
+echo one > "$C/one.txt"; commit "$C" "fix: one"; echo two > "$C/two.txt"; commit "$C" "fix: two"
+git -C "$C" push -q origin hf:release/0.x; git -C "$C" checkout -q main
+out=$(bash "$F/forward-port.sh" "$C" 0 --closes 40 2>/dev/null); is "forward-port lands the release branch's fixes on main" "$?" 0
+git -C "$C" fetch -q origin
+is "each fix is its own commit on main (rebase-merged, so git cherry sees it)" "$(git -C "$C" log --format=%s origin/main | grep -c '^fix: ')" 2
+is "nothing is left unported" "$(bash "$F/release.sh" "$C" unported 0)" ""
+is "the forward-port closes the hotfix issue" "$(gh issue view 40 -R $R --jq .state)" CLOSED
+is "a second forward-port finds nothing" "$(bash "$F/forward-port.sh" "$C" 0 2>/dev/null)" NOTHING
+
+# ---------------------------------------------------------------- platform facts and pin files
+P="$ROOT/.claude/skills/platform/scripts"
+L="$FACTORY_ROOT/factory.local.toml"; had=""; [ -f "$L" ] && { had=1; cp "$L" "$L.bak"; }
+printf 'app_domain = "apps.example.com"\ntls_resolver = "le"\nwork_dir = "%s"\n' "$FAKE/work" > "$L"
+out=$(bash "$P/where.sh" web)
+has "where.sh gives a product's URLs for this machine" "$out" "url_prod=https://web.apps.example.com"
+has "and the Docker socket" "$out" "docker_host=unix://"
+mkdir -p "$FAKE/work/_fleet/clusters/local"
+bash -c ". '$F/lib.sh'; . '$P/fleet-lib.sh'; write_pin_file web prod tester/web"
+pf="$FAKE/work/_fleet/clusters/local/web-prod.yaml"
+has "a pin file sets the environment's hostname" "$(cat "$pf")" "value: web.apps.example.com"
+has "TLS annotations are merged in" "$(cat "$pf")" "router.tls.certresolver: le"
+hasnt "never by replacing the product's annotations" "$(cat "$pf")" "path: /metadata/annotations"
+if [ -n "$had" ]; then mv "$L.bak" "$L"; else rm -f "$L"; fi
+
 # ---------------------------------------------------------------- portability and settings
 t=$(mktemp); printf 'one x\ntwo\n' > "$t"; sed_i -E -e 's/x/y/' "$t"
 is "sed_i edits in place, once, on this platform's sed" "$(tr '\n' '|' < "$t")" "one y|two|"

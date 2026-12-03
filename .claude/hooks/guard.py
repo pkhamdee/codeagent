@@ -128,7 +128,7 @@ RUNS = r"(?:^|[;&|(]\s*|\b(?:bash|sh|zsh|exec|source|\.)\s+)\S*" + SCRIPTS
 
 if confined:
     for m in re.finditer(RUNS, cmd):
-        if m.group(2) not in ("gate", "checkpoint"):
+        if m.group(2) not in ("gate", "checkpoint", "where"):
             deny(f"{m.group(2)}.sh belongs to the conductor. Commit on your branch and hand back; "
                  "the conductor lands, releases, and promotes.")
     rules = [

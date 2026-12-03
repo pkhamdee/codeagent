@@ -1,6 +1,6 @@
 ---
 name: deploy-pipeline
-description: Factory stage after verify. Make a verified product deployable to the local platform (dev, qa, prod on Rancher Desktop with Flux): a container image, Kustomize base and overlays, a health endpoint, a smoke test, an environment variable manifest, CI that builds the image, and a deployment runbook with rollback. Use when the conductor starts a deploy run, or when asked to make a product deployable.
+description: Factory stage after verify. Make a verified product deployable to the factory's platform (dev, qa, prod on its Kubernetes cluster, with Flux): a container image, Kustomize base and overlays, a health endpoint, a smoke test, an environment variable manifest, CI that builds the image, and a deployment runbook with rollback. Use when the conductor starts a deploy run, or when asked to make a product deployable.
 ---
 
 # Make it deployable
@@ -29,7 +29,7 @@ A static site has no server: serve its build with a small, pinned web server ima
 - Runs as a non-root user, listens on a port above 1024, has a health endpoint (`/healthz`) that answers 200 when the process can serve.
 - `.dockerignore` keeps `.git`, `node_modules`, tests, and `.factory/` out.
 
-Build it and run it once to prove it: `DOCKER_HOST=$(sed -n 's/^docker_host *= *"\(.*\)"/\1/p' factory.toml) docker build -t <slug>:try <clone>`, run the container, `curl` the health endpoint and the main page, stop it, remove the `:try` image.
+Build it and run it once to prove it. `bash .claude/skills/platform/scripts/where.sh <slug>` (from the factory root) prints this machine's facts, among them `docker_host=`; then `DOCKER_HOST=<that> docker build -t <slug>:try <clone>`, run the container, `curl` the health endpoint and the main page, stop it, remove the `:try` image.
 
 ## 3. Manifests
 
@@ -42,7 +42,7 @@ deploy/overlays/prod/   kustomization.yaml, namespace.yaml
 
 - **Image**: `image: <slug>`, with no registry and no tag, and `imagePullPolicy: IfNotPresent`. At promotion Flux points it at the cluster's registry and pins the exact digest built from the commit. Never write a registry, a tag, or a digest yourself.
 - **Namespace**: each overlay sets `namespace: <slug>-<env>` and creates that Namespace.
-- **Ingress**: `ingressClassName: traefik`, host `<slug>-dev.localhost`, `<slug>-qa.localhost`, `<slug>.localhost` for prod, path `/`.
+- **Ingress**: one Ingress, `ingressClassName: traefik`, path `/`, and one rule whose host is a placeholder per overlay: `<slug>-dev.localhost`, `<slug>-qa.localhost`, `<slug>.localhost`. The platform replaces that host with the cluster's real one at promotion and adds TLS when the cluster has it, so never write a real domain, a `tls:` block, or TLS annotations. The app must work under any hostname and behind HTTPS: no absolute URLs with a host, no redirect to `http://`.
 - **Probes**: readiness and liveness on the health endpoint. Requests and memory limits on every container. `securityContext`: non-root, no privilege escalation, read-only root filesystem where the app allows it.
 - **Replicas**: 1 in dev and QA, 2 in prod.
 - **Config**: environment variables from a ConfigMap per overlay. A value that differs per environment (the environment name shown in a badge, a log level) is set in the overlay.
@@ -56,6 +56,7 @@ Check every overlay builds: `kubectl kustomize deploy/overlays/<env>`.
 `deploy/smoke.sh <base-url>`, executable, exits 0 only when the deployed product works for a user:
 
 - waits up to 60 seconds for the health endpoint;
+- takes the base URL as its only argument (`http://...` on a laptop, `https://...` on a server) and never assumes a host;
 - fetches the main page and checks text a user would see;
 - exercises the one most important path the brief's Done means names, the way `VERIFY.md` drives it, without changing real data. A path that needs an external service the environment cannot reach is checked as far as the product's own surface goes; say so in a comment;
 - prints one line per check and `smoke ok: <url>` at the end.

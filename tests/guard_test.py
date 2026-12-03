@@ -87,6 +87,7 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", "cd x && bash .claude/skills/platform/scripts/promote.sh c dev", 2),
     ("stage-runner", "Bash", ".claude/skills/factory/scripts/land.sh c b t f", 2),
     ("stage-runner", "Bash", "bash .claude/skills/factory/scripts/checkpoint.sh o/x 3", 0),
+    ("stage-runner", "Bash", "bash .claude/skills/platform/scripts/where.sh x", 0),
 ]
 bad = 0
 for agent, tool, arg, want in CASES:

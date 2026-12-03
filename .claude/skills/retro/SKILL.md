@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Stage 7 of the factory. Mine a finished product's run for lessons that would change how the next product is built, and write them as proposals for the human. Use when the factory conductor starts a retro run, or when asked what a run taught us.
+description: Factory stage, last. Mine a finished product's run for lessons that would change how the next product is built, and write them as proposals for the human. Use when the factory conductor starts a retro run, or when asked what a run taught us.
 ---
 
 # Retro
