@@ -6,11 +6,11 @@
 # app_domain = "localhost"
 # registry_mode = "nodeport"
 
-# --- A server: k3s on a VPS, reachable from your phone ----------------------------------
-# work_dir = "/data/factory-work"
+# --- A Linux server: Docker and k3s, apps on a public domain ----------------------------
+# work_dir = "~/factory-work"
 # kube_context = "default"
 # docker_host = "unix:///var/run/docker.sock"
-# fleet_path = "clusters/vps"
-# app_domain = "<ip-with-dashes>.sslip.io"
+# fleet_path = "clusters/server"
+# app_domain = "apps.example.com"        # a wildcard DNS record pointing at the server
 # tls_resolver = "le"
 # registry_mode = "hostnetwork"

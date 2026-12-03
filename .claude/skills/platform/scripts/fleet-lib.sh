@@ -4,11 +4,11 @@
 # factory bot is set up) never shares a file, or a merge conflict, with dev or QA.
 FC="$(work_dir)/_fleet"
 REG=$(cfg registry localhost:30500)
-# Where this cluster's files live in the fleet repo: one directory per cluster, so the Mac's
-# Rancher Desktop and the VPS's k3s can share one fleet repo without touching each other.
+# Where this cluster's files live in the fleet repo: one directory per cluster, so a
+# laptop's cluster and a server's can share one fleet repo without touching each other.
 FLEET_PATH=$(cfg fleet_path clusters/local)
 # The domain apps are served under (factory.toml app_domain): <slug>-dev.<domain>,
-# <slug>-qa.<domain>, <slug>.<domain>. "localhost" on a laptop; e.g. <ip>.sslip.io on a server.
+# <slug>-qa.<domain>, <slug>.<domain>. "localhost" on a laptop; a public domain on a server.
 APP_DOMAIN=$(cfg app_domain localhost)
 # A Traefik certificate resolver name (factory.toml tls_resolver) turns on HTTPS with Let's Encrypt.
 TLS_RESOLVER=$(cfg tls_resolver "")

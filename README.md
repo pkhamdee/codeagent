@@ -1,6 +1,6 @@
 # codeagent
 
-Type an idea. Get a GitHub repository with an issue per ticket and a reviewed pull request per change, a threat model before any code, a verified product, and that product running in dev, QA, and production on your local Kubernetes, promoted by pull request and smoke-tested at every step. You approve four things along the way, by merging pull requests.
+Type an idea. Get a GitHub repository with an issue per ticket and a reviewed pull request per change, a threat model before any code, a verified product, and that product running in dev, QA, and production on your own Kubernetes, promoted by pull request and smoke-tested at every step. You approve four things along the way, by merging pull requests, from a laptop or your phone.
 
 codeagent is a software factory built from Claude Code skills. Its skills are blended from [pstack](https://github.com/cursor/plugins/tree/main/pstack), [superpowers](https://github.com/obra/superpowers), [mattpocock/skills](https://github.com/mattpocock/skills), and [software-factory-agent](https://github.com/pkhamdee/software-factory-agent). Its repository and release workflow follow eshop-infra's. [docs/SKILL-MAP.md](docs/SKILL-MAP.md) says what came from where.
 
@@ -17,7 +17,12 @@ In Claude Code, in this folder:
 /factory hotfix my-idea 0.2.1 "<fix>"   # patch a release series from release/0.x, forward-ported to main
 ```
 
-Requirements: Claude Code; `git`; `gh` 2.94+ logged in with `repo` and `workflow` scopes; Rancher Desktop with Kubernetes on (context `rancher-desktop`, the `dockerd` engine); the `flux` CLI; `jq`. The first deploy installs Flux on the cluster from a private fleet repo it creates (`factory.toml`, `fleet_repo`).
+Requirements: Claude Code; `git`; `gh` 2.94+ logged in with `repo` and `workflow` scopes; `jq`; the `flux` CLI; and a Kubernetes cluster with Docker beside it, either:
+
+- **a Mac**: Rancher Desktop with Kubernetes on and the `dockerd` engine. Apps are served at `http://<name>.localhost`.
+- **a Linux server**: Docker and k3s (with its bundled Traefik). Apps are served on a domain you point at the server, over HTTPS from Let's Encrypt.
+
+The first deploy installs Flux on the cluster from a private fleet repo it creates (`factory.toml`, `fleet_repo`).
 
 ## How it works
 
@@ -67,21 +72,31 @@ Your words are recorded verbatim and carried into every later stage's prompt (`c
 
 If the conductor's session ends while it waits, `/factory <slug>` resumes from the open pull request.
 
-## Production on your laptop
+## Production on your own cluster
 
 ```
-fleet repo (private) ──► Flux ──► <slug>-dev   http://<slug>-dev.localhost   follows main
-                                 ► <slug>-qa    http://<slug>-qa.localhost    a release candidate
-                                 ► <slug>-prod  http://<slug>.localhost       a release, after checkpoint 4
+fleet repo (private) ──► Flux ──► <slug>-dev   <slug>-dev.<app_domain>   follows main
+                                 ► <slug>-qa    <slug>-qa.<app_domain>    a release candidate
+                                 ► <slug>-prod  <slug>.<app_domain>       a release, after checkpoint 4
 ```
 
 - **Build once, promote everywhere.** The image for a commit is built once and pushed to a registry inside the cluster. Every environment pins its digest, so QA and prod run the same bytes, and a pruned Docker engine pulls them back.
 - **Promotion is a pull request** in the fleet repo that changes one environment's file (`platform/scripts/promote.sh`). Flux applies it; the factory waits for the rollout, runs the product's `deploy/smoke.sh`, and records a GitHub Deployment.
+- **One fleet repo, several clusters.** Each cluster syncs its own directory (`fleet_path`), and Flux is installed by fleet pull request, so the fleet's protected `main` never has to be opened for a new cluster.
+- **Hostnames are the cluster's, not the product's.** The fleet pins each environment's Ingress host to `app_domain`, so the same product runs at `*.localhost` on a laptop and on a public domain on a server. With `tls_resolver` set, Traefik gets Let's Encrypt certificates and redirects HTTP to HTTPS.
 - **Releases** follow the tag-based workflow: `release/N.x`, a candidate `vX.Y.Z-rc.N` for QA, and after your approval `vX.Y.Z` on the same commit. Only a candidate that passed QA can be released. The GitHub Release is a pre-release until prod's smoke test passes.
 - **Prod rolls back** when its smoke test fails: by itself, re-testing the old version, or, once the factory has its own GitHub identity, as a pull request for you to approve.
-- **A watcher** (`platform/scripts/watch.sh install`) finishes a production merge when no session is running: it tags, smoke-tests, records, and rolls back without an agent.
+- **A watcher** (`platform/scripts/watch.sh install`: launchd on macOS, a systemd timer on Linux) finishes a production merge when no session is running: it tags, smoke-tests, records, and rolls back without an agent.
 
 See the `platform` skill for the details and the commands that show what runs where.
+
+## Settings
+
+`factory.toml` holds the shared defaults: limits, merge method, the fleet repo, approvers. Each machine's own values (its cluster context, Docker socket, `work_dir`, `fleet_path`, `app_domain`, `tls_resolver`, `registry_mode`) go in `factory.local.toml` beside it, which is not committed and wins over `factory.toml`. [`factory.local.toml.example`](factory.local.toml.example) shows a laptop and a server.
+
+## Driving it from your phone
+
+Run the factory on an always-on machine and start Claude Code's Remote Control in the factory's folder. Then a session from the Claude mobile app gets the `/factory` skill, the stage agents, and the guard, and every checkpoint is a pull request you can review and merge in the GitHub app. Remote Control serves one folder per instance: the factory's one folder covers every product it builds, since each product is a repo the factory clones under `work_dir`.
 
 ## Versions, release branches, and hotfixes
 
@@ -101,6 +116,7 @@ The tag-based workflow of eshop-infra: one `release/<major>.x` branch per major 
 ## Safety
 
 - **Who approves.** Only an approver's merges and slash comments count at a checkpoint (`approvers` in `factory.toml`, default you). Give the factory its own GitHub account ([docs/BOT-SETUP.md](docs/BOT-SETUP.md)) and approval becomes something GitHub enforces: the brief, the spec, the security review, and prod pins cannot merge without your review. Until then the factory acts as you, and `bot.sh status` says so.
+- **What the factory writes is marked.** Every pull request description, issue, and comment it posts starts with `🤖 codeagent`, so you can tell its words from yours even while it uses your account. The guard refuses an agent's issue or comment without the marker.
 - **The guard hook** (`.claude/hooks/guard.py`) knows a factory agent by the `agent_type` Claude Code gives subagents. Factory agents write only in their product clone, `learnings/`, and temp dirs. They cannot push, open, comment on, review, or merge pull requests, tag, release, change repo settings, touch the cluster, handle tokens, reach a repository that is not a factory product, write the factory's own files, or start any agent but the review seats. In your own session, a merge goes through `land.sh`, which never merges a checkpoint.
 - **Agent-written scripts run without your credentials.** A product's `check.sh` and smoke test run with an empty home and environment (no `gh` login, no git credentials, no kubeconfig) and a deadline.
 - **Brakes are code**: attempts per stage, a run budget per product, a stage timeout, one conductor per product (`attempt.sh`, `timer.sh`, `lock.sh`; limits in `factory.toml`).
@@ -115,7 +131,7 @@ bash tests/run.sh            # the scripts, against a fake gh and local bare rem
 python3 tests/guard_test.py  # the guard's allow and deny cases
 ```
 
-CI runs both on every pull request (`.github/workflows/ci.yml`).
+CI runs both on every pull request, on macOS and on Linux (`.github/workflows/ci.yml`).
 
 ## Adding and changing skills
 
@@ -124,11 +140,12 @@ Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill a
 ## Layout
 
 ```
-factory.toml               work dir, GitHub owner, limits, cluster and fleet settings
+factory.toml               shared settings: limits, GitHub owner, approvers, fleet repo
+factory.local.toml.example this machine's settings (cluster, Docker, domain); copy to factory.local.toml
 CLAUDE.md                  rules every run follows
 .claude/skills/factory/    the conductor and its scripts: provision, branch, gate, land, checkpoint,
                            release, forward-port, attempt, lock, timer
-.claude/skills/platform/   production: bootstrap, onboard, promote, watch, bot (Flux, Rancher Desktop)
+.claude/skills/platform/   production: bootstrap, onboard, promote, watch, bot (Flux, k3s or Rancher Desktop)
 .claude/skills/            stage skills and discipline skills
 .claude/agents/            stage-runner, reviewer, cold-reader, adversary, security-architect
 .claude/hooks/guard.py     the brake
@@ -138,7 +155,7 @@ ideas/                     TEMPLATE.md; inbox/ for idea files
 learnings/                 what each product taught the factory
 vendor/                    upstream skills, unmodified, with their licenses
 docs/SKILL-MAP.md          what was picked, bent, and left out
-~/repos/factory-work/      one clone per product, plus _fleet (the fleet repo)
+<work_dir>/                one clone per product, plus _fleet (the fleet repo)
 ```
 
 ## Credits
