@@ -114,6 +114,12 @@ try:
         for i in rows:
             i["blockedBy"] = {"nodes": [{"number": d, "state": next(x["state"] for x in db["issues"] if x["number"] == d)} for d in i.get("deps", [])]}
         out(rows)
+    elif a[:2] == ["issue", "create"]:
+        n = nextnum()
+        db["issues"].append({"repo": repo, "number": n, "state": "OPEN", "title": opt("--title"), "labels": [], "body": Path(opt("--body-file")).read_text()})
+        print(f"https://github.com/{repo}/issues/{n}")
+    elif a[:2] == ["issue", "close"]:
+        next(i for i in db["issues"] if i["repo"] == repo and i["number"] == int(a[2]))["state"] = "CLOSED"
     elif a[:2] == ["issue", "view"]:
         out(next(i for i in db["issues"] if i["repo"] == repo and i["number"] == int(a[2])))
     elif a[:2] == ["release", "view"]:

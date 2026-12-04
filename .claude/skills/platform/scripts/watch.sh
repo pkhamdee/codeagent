@@ -3,6 +3,7 @@
 #                      running: for every product whose prod pin in the fleet has no Deployment
 #                      recorded yet, tag and publish the release, smoke-test prod, record the
 #                      result, and roll back (or open the rollback for approval) on failure.
+#                      Then check that released products still work (check_prod below).
 # watch.sh install     run it every 5 minutes: launchd on macOS (log ~/Library/Logs/codeagent-watch.log),
 #                      a systemd timer on Linux (log: journalctl -u codeagent-watch)
 # watch.sh uninstall   stop that
@@ -16,6 +17,41 @@ set -uo pipefail
 . "$(dirname "$0")/fleet-lib.sh"
 F="$(dirname "$0")/../../factory/scripts"; P="$(dirname "$0")"
 LABEL=com.codeagent.factory-watch; PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"; LOG="$HOME/Library/Logs/codeagent-watch.log"
+
+# check_prod <slug> <clone> <repo> <sha>: rerun the live release's own smoke test every
+# prod_check_min minutes. Two failures in a row open one issue for the human, and the first pass
+# after that closes it. It never rolls back: a release that worked and then stopped is usually its
+# environment. With the cluster off (a laptop), there is nothing to check.
+# Its state is in a file of its own: the conductor may be writing the ledger at the same moment.
+check_prod() {
+  local slug=$1 clone=$2 repo=$3 sha=$4 every now at=0 fails=0 issue="" out url body st
+  every=$(cfg prod_check_min 30); [ "$every" -gt 0 ] || return 0
+  mkdir -p "$clone/.factory/out"; st="$clone/.factory/out/prod-check"
+  [ -f "$st" ] && read -r at fails issue < "$st"
+  now=$(date +%s)
+  # After a first failure, look again on the next run instead of waiting.
+  [ "$fails" = 1 ] || [ $((now - at)) -ge $((every * 60)) ] || return 0
+  kubectl get --raw /readyz --request-timeout=5s >/dev/null 2>&1 || return 0
+  url=$(app_url "$slug" prod)
+  if out=$(smoke_at "$clone" "$sha" "$url"); then
+    fails=0
+    if [ -n "$issue" ]; then
+      echo "$(date '+%F %T') $slug: prod works again"
+      gh issue close "$issue" -R "$repo" --comment "$BOT_MARK: the prod smoke test passes again." >/dev/null && issue=""
+    fi
+  else
+    fails=$((fails + 1))
+    echo "$(date '+%F %T') $slug: prod smoke test failed ($fails in a row)"
+    if [ "$fails" -ge 2 ] && [ -z "$issue" ]; then
+      body=$(mktemp)
+      printf '%s\n' "$BOT_MARK: $url passed its smoke test when it was released and now fails it, twice in a row. Nothing was rolled back." "" \
+        "Commit: $sha" "" '```' "$out" '```' "" 'If the product is at fault, ship a fix with `/factory hotfix`. This issue closes itself when the smoke test passes.' > "$body"
+      issue=$(gh issue create -R "$repo" --title "Production is failing its smoke test" --body-file "$body"); issue=${issue##*/}
+      rm -f "$body"
+    fi
+  fi
+  echo "$now $fails $issue" > "$st"
+}
 
 here=$(cd "$P" && pwd)
 case "${1:-once}" in
@@ -82,7 +118,10 @@ once)
     [ "$suspended" = false ] && [ -n "$sha" ] && [ "$sha" != "$ZERO_SHA" ] && [ -d "$clone/.git" ] || continue
     repo=$(repo_of "$clone")
     n=$(gh api "repos/$repo/deployments?environment=prod&sha=$sha" --jq length 2>/dev/null) || continue
-    [ "$n" = 0 ] || continue                        # already proven, or already recorded as failed
+    if [ "$n" != 0 ]; then                          # already proven, or already recorded as failed
+      [ "$(deployment_state "$repo" prod "$sha")" = success ] && check_prod "$slug" "$clone" "$repo" "$sha"
+      continue
+    fi
     git -C "$clone" fetch -q --tags origin
     rc=$(git -C "$clone" tag --points-at "$sha" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' | sort -V | tail -1)
     [ -n "$rc" ] || { echo "$(date '+%F %T') $slug: prod is pinned to $sha, which is no release candidate. Not mine to finish."; continue; }

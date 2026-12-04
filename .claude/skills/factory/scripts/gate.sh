@@ -8,7 +8,12 @@ set -uo pipefail
 
 stage=${1:?usage: gate.sh <stage> <clone> <branch> [ticket#] [base]}; clone=${2:?}; branch=${3:?}; ticket=${4:-}; base=${5:-}
 fd="$clone/.factory"; repo=$(repo_of "$clone")
-fail() { echo "GATE FAILED ($stage): $*"; exit 1; }
+# The last failure is kept for attempt.sh, which stops a stage that fails the same way twice.
+failed="$fd/out/gate-fail.$stage${ticket:+-$ticket}"
+fail() {
+  mkdir -p "$fd/out"; echo "$*" > "$failed"
+  echo "GATE FAILED ($stage): $*"; exit 1
+}
 
 # need_sections <file> <heading>...: every heading appears as a markdown heading.
 need_sections() {
@@ -30,9 +35,45 @@ committed() {
   [ "$cur" = "$branch" ] || fail "the run left the repo on branch '$cur', not '$branch'. Commit on the branch you were given."
   [ -z "$(dirty "$clone")" ] || fail "uncommitted changes: $(dirty "$clone" | head -10 | tr '\n' ' ')"
 }
+# checks_intact: the branch did not weaken what judges it. Changing an existing check (check.sh, CI,
+# git hooks, the smoke test, lint and test settings), deleting a test, or skipping one is allowed
+# only in a commit of its own that says why. The net change counts, so undoing it is enough.
+CHECKS='^\.factory/check\.sh$|^\.github/workflows/|^\.githooks/|^deploy/smoke\.sh$|(^|/)(\.?(eslint|prettier|stylelint|markdownlint|commitlint|oxlint)(rc|ignore|\.config)?(\.[^/]*)?|\.?biome\.jsonc?|\.?ruff\.toml|\.flake8|\.pylintrc|\.?mypy\.ini|pytest\.ini|\.coveragerc|\.golangci\.[a-z]+|\.?clippy\.toml|\.rubocop\.yml|\.shellcheckrc)$'
+TESTS='(^|/)(tests?|__tests__|specs?|e2e)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z]+$'
+SKIPS='(it|test|describe|context|suite)\.(skip|only|todo|fixme)|(^|[^A-Za-z_])x(it|test|describe)\(|pytest\.(mark\.)?(skip|xfail)|unittest\.skip|skipTest\(|@(Disabled|Ignore)|[^A-Za-z_]t\.Skip|#\[ignore'
+checks_intact() {
+  local from p c other
+  from=$(git -C "$clone" merge-base "origin/${base:-$(default_branch "$clone")}" HEAD) || fail "cannot compare the branch with its base"
+  { git -C "$clone" -c core.quotepath=off diff -M --name-status "$from" HEAD | while IFS=$'\t' read -r st old new; do
+      case "$st" in
+        A) ;;
+        *) if echo "$old" | grep -qE "$CHECKS"; then echo "$old"
+           elif echo "$old" | grep -qE "$TESTS"; then
+             case "$st" in D) echo "$old" ;; R*) echo "$new" | grep -qE "$TESTS" || echo "$old" ;; esac
+           fi ;;
+      esac
+    done
+    git -C "$clone" -c core.quotepath=off diff -M -U0 "$from" HEAD \
+      | awk '/^\+\+\+ / {f=substr($0, 7); next} /^\+/ {print f "\t" substr($0, 2)}' \
+      | while IFS=$'\t' read -r p c; do
+          echo "$p" | grep -qE "$TESTS" && printf '%s\n' "$c" | grep -qE "$SKIPS" && echo "$p"
+        done
+  } | sort -u > "$fd/out/checks.$$"
+  while IFS= read -r p; do
+    c=$(git -C "$clone" log -1 --no-merges --format=%H "$from..HEAD" -- "$p")
+    other=$(git -C "$clone" -c core.quotepath=off diff-tree --root --no-commit-id --name-only -r "$c" \
+      | grep -vE "$CHECKS|$TESTS|^\.factory/(reviews/|evidence/|decisions\.tsv$)" | head -1)
+    if [ -n "$other" ] || ! git -C "$clone" log -1 --format=%B "$c" | grep -qE '^Check-change: .{15,}'; then
+      rm -f "$fd/out/checks.$$"
+      fail "$p: the branch changes, deletes or skips this, which weakens a check unless the check was wrong. Undo it and fix the product. If the check really is wrong, undo it, then change it again in a commit that touches only checks and tests, with a line 'Check-change: <what was wrong with it>' in the message."
+    fi
+  done < "$fd/out/checks.$$"
+  rm -f "$fd/out/checks.$$"
+}
 # check.sh is written by an agent: run it without the factory's credentials, and with a deadline.
 check_green() {
   [ -f "$fd/check.sh" ] || fail ".factory/check.sh does not exist (the walking skeleton must create it)"
+  mkdir -p "$fd/out"; checks_intact
   local out rc mins; mins=$(cfg check_timeout_min 20)
   out=$(scrubbed "$clone" perl -e 'alarm shift; exec @ARGV' "$((mins * 60))" bash .factory/check.sh 2>&1); rc=$?
   [ $rc -eq 142 ] && fail ".factory/check.sh did not finish in $mins minutes"
@@ -108,7 +149,7 @@ build)
   rsha=$(sed -nE 's/^Reviewed:[[:space:]]*([0-9a-f]{7,40})[[:space:]]*$/\1/p' "$rv" | head -1)
   [ -n "$rsha" ] && git -C "$clone" merge-base --is-ancestor "$rsha" HEAD 2>/dev/null \
     || fail "the review record needs a line 'Reviewed: <sha>' naming a commit on this branch (the last one the reviewer saw)"
-  after=$(git -C "$clone" diff --name-only "$rsha" HEAD | grep -v '^\.factory/' | head -5)
+  after=$(git -C "$clone" diff --name-only "$rsha" HEAD | grep -vE '^\.factory/(reviews/|evidence/|decisions\.tsv$)' | head -5)
   [ -z "$after" ] || fail "code changed after the review ($rsha): $(echo $after). Get the change reviewed, then record the new sha."
   check_green ;;
 verify)
@@ -161,4 +202,5 @@ ship)
   echo "VERSION $version" ;;
 *) die "unknown stage: $stage" ;;
 esac
+rm -f "$failed"
 echo "PASS $stage"

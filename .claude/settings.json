@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|NotebookEdit|Agent|Task",
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit|Agent|Task",
         "hooks": [
           {
             "type": "command",

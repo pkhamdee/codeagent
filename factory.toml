@@ -54,5 +54,7 @@ registry = "localhost:30500"
 registry_mode = "nodeport"
 # How long to wait for Flux to apply a promotion and the rollout to finish.
 deploy_timeout_min = 10
+# The watcher reruns a live product's smoke test this often, and opens an issue when it fails. 0: never.
+prod_check_min = 30
 # How long a product's deploy/smoke.sh may run.
 smoke_timeout_min = 5

@@ -3,6 +3,8 @@
 #                                   of the product. Prints "ATTEMPT <n> of <max> (run <r> of <max_runs>)".
 #                                   Exit 3 with "EXHAUSTED ..." when either cap is spent: the
 #                                   conductor must not start the runner.
+#                                   Also EXHAUSTED when the last two attempts failed the gate the
+#                                   same way: a third would repeat them.
 # attempt.sh <clone> clear <key>    forget a key's count (after a checkpoint revision, or a human's go-ahead)
 # attempt.sh <clone> unblock        forget every count (the human says carry on)
 #
@@ -12,14 +14,23 @@ set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 clone=${1:?usage: attempt.sh <clone> <key> | clear <key> | unblock}; key=${2:?usage}
 case "$key" in
-  clear) ledger "$clone" del "attempts.${3:?usage: attempt.sh <clone> clear <key>}"; exit 0 ;;
+  clear) k=${3:?usage: attempt.sh <clone> clear <key>}
+         ledger "$clone" del "attempts.$k"; ledger "$clone" del "attempts.$k.failed"
+         rm -f "$clone/.factory/out/gate-fail.${k/:/-}"; exit 0 ;;
   unblock) grep -v -E '^(attempts\.|runs=)' "$clone/.factory/ledger" > "$clone/.factory/ledger.tmp" || true
-           mv "$clone/.factory/ledger.tmp" "$clone/.factory/ledger"; echo "counts cleared"; exit 0 ;;
+           mv "$clone/.factory/ledger.tmp" "$clone/.factory/ledger"; rm -f "$clone"/.factory/out/gate-fail.*; echo "counts cleared"; exit 0 ;;
 esac
 require_reviewed
 max=$(cfg max_attempts 3); maxruns=$(cfg max_runs 60)
 n=$(( $(ledger "$clone" get "attempts.$key" || echo 0) + 0 )); r=$(( $(ledger "$clone" get runs || echo 0) + 0 ))
 if [ "$n" -ge "$max" ]; then echo "EXHAUSTED $key: $max attempts used. Stop the line (a build ticket: give it up) and tell the human."; exit 3; fi
 if [ "$r" -ge "$maxruns" ]; then echo "EXHAUSTED run budget: $maxruns runs used on this product. Stop the line and tell the human (attempt.sh <clone> unblock continues)."; exit 3; fi
+# What the last attempt left behind (gate.sh writes it), without what differs on every run.
+f="$clone/.factory/out/gate-fail.${key/:/-}"; now=""
+[ -s "$f" ] && now=$(sed -E 's/[0-9a-f]{7,40}//g; s/[0-9]+(\.[0-9]+)? ?(ms|s|sec|seconds)([^a-z]|$)/\3/g; s/[0-9]+:[0-9]+(:[0-9.]+)?//g; s#(/private)?(/tmp|/var/folders)/[^ ]*##g' "$f" | cksum | tr ' ' -)
+if [ -n "$now" ] && [ "$now" = "$(ledger "$clone" get "attempts.$key.failed")" ]; then
+  echo "EXHAUSTED $key: the last two attempts failed the gate the same way. Stop the line (a build ticket: give it up) and tell the human."; exit 3
+fi
+ledger "$clone" set "attempts.$key.failed" "$now"; rm -f "$f"
 ledger "$clone" set "attempts.$key" $((n + 1)); ledger "$clone" set runs $((r + 1))
 echo "ATTEMPT $((n + 1)) of $max (run $((r + 1)) of $maxruns)"

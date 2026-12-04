@@ -41,6 +41,7 @@ Rules for this stage:
 - Where the ticket and the spec disagree, the spec wins. Log the ruling.
 - Never edit `.factory/brief.md`, `.factory/spec.md`, or `.factory/security-review.md` in a ticket. The human approved those at a checkpoint, and a pull request that changes them cannot merge without their review. When one is wrong or out of date, log a ruling, name it under Human eyes in your hand-back, and build to the ruling.
 - Follow the spec's interface names and types exactly. Other tickets consume them.
+- A red check means the product is wrong until you have shown otherwise. When the check itself is wrong, or the ticket needs it extended, change it in a commit that touches only checks and tests, with a line `Check-change: <why>` in the message. The gate refuses any other change to an existing check, a deleted test, or a skipped one.
 - When stuck, or when a test fails for a reason you do not understand, switch to the `diagnose` skill. Three failed fixes for one symptom means the premise is wrong.
 - The walking-skeleton ticket also creates `.factory/check.sh`, the CI workflow that runs it on pull requests, and, with the `verify-harness` skill, `.factory/VERIFY.md`. Prove `check.sh` can go red: break a test, run it, see a nonzero exit, restore. CI runs on a fresh Linux runner, so `check.sh` must install or set up everything it needs there.
 
@@ -54,7 +55,7 @@ Write the review package to a temp file, so the diff never enters your context:
 
 ```bash
 gh issue view <n> -R <repo> --json title,body --jq '"# " + .title + "\n\n" + .body' > /tmp/ticket-<n>.md
-git -C <product> log --oneline $BASE..HEAD >  /tmp/review-<n>.txt
+git -C <product> log --format='%h %s%n%b' $BASE..HEAD > /tmp/review-<n>.txt
 git -C <product> diff --stat  $BASE..HEAD >> /tmp/review-<n>.txt
 git -C <product> diff -U10    $BASE..HEAD >> /tmp/review-<n>.txt
 ```
@@ -76,7 +77,7 @@ Verdict: APPROVED
 Reviewed: <the sha the reviewer saw: git rev-parse HEAD at that moment>
 ```
 
-`Verdict: RULED` when findings stayed open after the last round and you ruled on each; list those rulings in the file. The gate reads both lines and refuses when product code changed after the reviewed sha, so a fix made after the last review needs another review round, or it does not land. Commits that touch only `.factory/` (the record, the decision log, evidence) may follow.
+`Verdict: RULED` when findings stayed open after the last round and you ruled on each; list those rulings in the file. The gate reads both lines and refuses when product code changed after the reviewed sha, so a fix made after the last review needs another review round, or it does not land. Commits that touch only the review record, the decision log, or `.factory/evidence/` may follow. `check.sh` is not among them: it decides whether you pass, so it is reviewed too.
 
 Three fix rounds at most. If findings are still open after the third, rule on each: fix the load-bearing ones the smallest way, park the rest with a ruling in the decision log.
 

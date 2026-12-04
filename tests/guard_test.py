@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = str(Path(__file__).resolve().parents[1])
 TMP = Path(tempfile.mkdtemp(prefix="guard-")).resolve()
 W = str(TMP / "work")
+HOME = str(Path.home())
 (Path(W) / "x" / ".git").mkdir(parents=True)
 (Path(W) / "x" / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/o/x.git\n')
 (Path(W) / "_fleet" / ".git").mkdir(parents=True)
@@ -90,10 +91,47 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", ".claude/skills/factory/scripts/land.sh c b t f", 2),
     ("stage-runner", "Bash", "bash .claude/skills/factory/scripts/checkpoint.sh o/x 3", 0),
     ("stage-runner", "Bash", "bash .claude/skills/platform/scripts/where.sh x", 0),
+    # skipping the product's git hooks
+    ("stage-runner", "Bash", "git commit --no-verify -m x", 2),
+    ("stage-runner", "Bash", f"git -C {W}/x commit -nm x", 2),
+    ("stage-runner", "Bash", "git commit -m 'explain -n and --no-verify'", 0),
+    ("stage-runner", "Bash", "git commit --no-edit --amend", 0),
+    ("stage-runner", "Bash", "git log -n 5 --oneline", 0),
+    ("stage-runner", "Bash", "git -c core.hooksPath=/dev/null commit -m x", 2),
+    ("stage-runner", "Bash", "git config core.hooksPath /dev/null", 2),
+    ("stage-runner", "Bash", "git config --unset core.hooksPath", 2),
+    ("stage-runner", "Bash", "git config core.hooksPath .githooks", 0),
+    ("stage-runner", "Bash", "git config --get core.hooksPath", 0),
+    # credentials
+    ("stage-runner", "Bash", "cat ~/.ssh/id_ed25519", 2),
+    ("stage-runner", "Bash", f"cat {HOME}/.kube/config", 2),
+    ("adversary", "Bash", "cd ~ && cat .aws/credentials", 2),
+    ("stage-runner", "Bash", "kubectl get secret -A -o yaml", 2),
+    ("stage-runner", "Bash", "kubectl config view --raw", 2),
+    ("stage-runner", "Bash", "kubectl get pods -n x-dev", 0),
+    ("stage-runner", "Read", f"{HOME}/.ssh/id_ed25519", 2),
+    ("stage-runner", "Read", f"{HOME}/.config/codeagent/bot-token", 2),
+    ("stage-runner", "Read", f"{W}/x/../../../../../../../../../..{HOME}/.ssh/id", 2),
+    ("stage-runner", "Grep", HOME, 2),
+    ("stage-runner", "Grep", f"{W}/x", 0),
+    ("stage-runner", "Grep", "", 0),
+    ("reviewer", "Read", f"{W}/x/src/app.ts", 0),
+    ("", "Read", f"{HOME}/.ssh/config", 0),
+    ("", "Bash", "cat ~/.kube/config", 0),
+    # a container that can reach the whole machine
+    ("stage-runner", "Bash", "docker run --rm -v /:/host alpine id", 2),
+    ("stage-runner", "Bash", "docker run -v ~:/h alpine id", 2),
+    ("stage-runner", "Bash", "docker run -v $HOME:/h alpine id", 2),
+    ("stage-runner", "Bash", "docker run --mount type=bind,source=/,target=/h alpine id", 2),
+    ("stage-runner", "Bash", "docker run -v /var/run/docker.sock:/var/run/docker.sock alpine id", 2),
+    ("stage-runner", "Bash", "docker run --privileged alpine id", 2),
+    ("stage-runner", "Bash", "docker run --rm -v $PWD:/src -p 8080:8080 a:try", 0),
+    ("stage-runner", "Bash", "DOCKER_HOST=unix:///Users/a/.rd/docker.sock docker run -d a:try", 0),
 ]
 bad = 0
 for agent, tool, arg, want in CASES:
-    ti = {"command": arg} if tool == "Bash" else {"subagent_type": arg} if tool == "Agent" else {"file_path": arg}
+    ti = {"command": arg} if tool == "Bash" else {"subagent_type": arg} if tool == "Agent" \
+        else {"pattern": "x", **({"path": arg} if arg else {})} if tool == "Grep" else {"file_path": arg}
     d = {"tool_name": tool, "cwd": str(PROJ), "agent_type": agent or None, "tool_input": ti}
     r = subprocess.run([sys.executable, f"{ROOT}/.claude/hooks/guard.py"], input=json.dumps(d),
                        capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(PROJ)))

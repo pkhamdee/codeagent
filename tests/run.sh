@@ -125,14 +125,45 @@ out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a reviewed, green tic
 echo more > "$C/app.txt"; commit "$C" "a change after the review"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "code changed after the review fails" "$out" "code changed after the review"
 git -C "$C" reset -q --hard HEAD~1
+reviewed() { printf 'Verdict: APPROVED\nReviewed: %s\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"; }
 printf 'echo "token: [$(gh auth token 2>/dev/null)] home: $HOME"; exit 1\n' > "$C/.factory/check.sh"; commit "$C" "probe"
+out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "check.sh changed after the review fails" "$out" "code changed after the review"
+reviewed
 out=$(GH_TOKEN=secret-token bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1)
+has "the check really ran" "$out" "token: []"
 hasnt "check.sh cannot see the factory's token" "$out" "secret-token"
 hasnt "check.sh does not run in the real home" "$out" "home: $HOME"$'\n'
 printf 'sleep 30\n' > "$C/.factory/check.sh"; commit "$C" "hang"
 sed "s/^check_timeout_min.*//" "$ROOT/factory.toml" > /dev/null
 out=$(cd "$C" && . "$F/lib.sh" && scrubbed "$C" perl -e 'alarm shift; exec @ARGV' 1 bash .factory/check.sh 2>&1; echo "rc=$?")
 has "a hanging check.sh is killed at its deadline" "$out" "rc=142"
+
+# ---------------------------------------------------------------- gates: a check is never weakened to pass it
+C=$(newrepo checks); R=tester/checks
+issue '- [x] a'
+mkdir -p "$C/tests" "$C/.factory/reviews" "$C/.github/workflows"
+printf 'exit 0\n' > "$C/.factory/check.sh"; printf 'def test_a(): assert 1\n' > "$C/tests/test_a.py"; printf 'strict\n' > "$C/ruff.toml"
+printf 'a\n' > "$C/app.py"; printf 'on: push\n' > "$C/.github/workflows/ci.yml"; commit "$C" "skeleton"; git -C "$C" push -q origin main
+gate7() { reviewed; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
+fresh() { git -C "$C" checkout -q main; git -C "$C" branch -q -D issue/7-t 2>/dev/null; git -C "$C" checkout -q -b issue/7-t; echo "$RANDOM" >> "$C/app.py"; commit "$C" "feature"; mkdir -p "$C/.factory/reviews"; }
+WEAK="weakens a check"
+fresh; has "an ordinary change passes" "$(gate7)" "PASS build"
+fresh; printf 'def test_b(): assert 1\n' > "$C/tests/test_b.py"; echo 'def test_c(): assert 2' >> "$C/tests/test_a.py"; commit "$C" "more tests"; has "adding tests passes" "$(gate7)" "PASS build"
+fresh; git -C "$C" mv tests/test_a.py tests/test_moved.py; commit "$C" "move"; has "moving a test passes" "$(gate7)" "PASS build"
+for what in "git rm -q tests/test_a.py" "echo '# x' >> .factory/check.sh" "echo loose >> ruff.toml" "echo x >> .github/workflows/ci.yml" "echo '@pytest.mark.skip' >> tests/test_a.py" "echo 'it.skip(1)' > tests/new.test.js"; do
+  fresh; (cd "$C" && eval "$what"); commit "$C" "tweak"; has "refused without a reason: $what" "$(gate7)" "$WEAK"
+done
+fresh; echo '# x' >> "$C/.factory/check.sh"; echo y >> "$C/app.py"; commit "$C" "fix
+
+Check-change: the check called a tool that no longer exists"; has "a reason in a commit that also changes the product is refused" "$(gate7)" "$WEAK"
+fresh; echo '# x' >> "$C/.factory/check.sh"; commit "$C" "fix
+
+Check-change: no"; has "a reason has to say something" "$(gate7)" "$WEAK"
+fresh; echo '# x' >> "$C/.factory/check.sh"; commit "$C" "fix the check
+
+Check-change: the check called a tool that no longer exists"; has "its own commit with a reason passes" "$(gate7)" "PASS build"
+echo '# y' >> "$C/.factory/check.sh"; commit "$C" "again"; has "a later change needs its own reason" "$(gate7)" "$WEAK"
+fresh; git -C "$C" rm -q tests/test_a.py; commit "$C" "oops"; git -C "$C" revert --no-edit HEAD >/dev/null; has "undoing it is enough" "$(gate7)" "PASS build"
 
 # ---------------------------------------------------------------- releases
 C=$(newrepo rel); R=tester/rel
@@ -193,6 +224,31 @@ has "TLS annotations are merged in" "$(cat "$pf")" "router.tls.certresolver: le"
 hasnt "never by replacing the product's annotations" "$(cat "$pf")" "path: /metadata/annotations"
 if [ -n "$had" ]; then mv "$L.bak" "$L"; else rm -f "$L"; fi
 
+# ---------------------------------------------------------------- the watcher checks that prod still works
+C=$(newrepo live); R=tester/live; mkdir -p "$C/deploy" "$FAKE/bin"
+printf 'echo "checking $1"; [ ! -f "%s/down" ]\n' "$FAKE" > "$C/deploy/smoke.sh"; commit "$C" "smoke"; git -C "$C" push -q origin main
+sha=$(git -C "$C" rev-parse HEAD)
+printf '#!/bin/sh\n[ ! -f "%s/off" ]\n' "$FAKE" > "$FAKE/bin/kubectl"; chmod +x "$FAKE/bin/kubectl"
+L="$FACTORY_ROOT/factory.local.toml"; had=""; [ -f "$L" ] && { had=1; cp "$L" "$L.bak"; }
+printf 'work_dir = "%s"\n' "$FAKE/work" > "$L"
+FL="$FAKE/work/_fleet"; rm -rf "$FL"; git init -q --bare "$FAKE/remotes/tester/fleet.git"; git init -q "$FL"; mkdir -p "$FL/clusters/local"
+bash -c ". '$F/lib.sh'; . '$P/fleet-lib.sh'; write_pin_file live prod $R; set_pin \"\$(pin_file live prod)\" prod $sha sha256:aa"
+commit "$FL" pins; git -C "$FL" remote add origin "https://github.com/tester/fleet.git"; git -C "$FL" push -q origin main
+db "d['deployments'].append({'repo':'$R','id':90,'environment':'prod','sha':'$sha','state':'success'})"
+watch() { PATH="$FAKE/bin:$PATH" bash "$P/watch.sh" once 2>&1; }
+st="$C/.factory/out/prod-check"
+due() { sed_i -e 's/^[0-9]*/0/' "$st"; }
+issues() { python3 -c "import json;print(' '.join(i['state'] for i in json.load(open('$FAKE/db.json'))['issues'] if i['repo']=='$R'))"; }
+is "a healthy prod is quiet" "$(watch)" ""; has "but it was checked" "$(cat "$st")" " 0 "
+touch "$FAKE/down"; is "it is not checked again before it is due" "$(watch)" ""
+touch "$FAKE/off"; due; is "with the cluster off nothing is reported" "$(watch)" ""; rm "$FAKE/off"
+has "a failure is logged" "$(watch)" "prod smoke test failed (1 in a row)"; is "one failure opens no issue" "$(issues)" ""
+has "it is rechecked at once" "$(watch)" "(2 in a row)"; is "the second opens an issue" "$(issues)" OPEN
+due; has "it keeps checking" "$(watch)" "(3 in a row)"; is "one issue, however long it lasts" "$(issues)" OPEN
+rm "$FAKE/down"; due; has "recovery is logged" "$(watch)" "prod works again"; is "and closes the issue" "$(issues)" CLOSED
+is "the checks leave no worktree behind" "$(git -C "$C" worktree list | wc -l | tr -d ' ')" 1
+if [ -n "$had" ]; then mv "$L.bak" "$L"; else rm -f "$L"; fi
+
 # ---------------------------------------------------------------- portability and settings
 t=$(mktemp); printf 'one x\ntwo\n' > "$t"; sed_i -E -e 's/x/y/' "$t"
 is "sed_i edits in place, once, on this platform's sed" "$(tr '\n' '|' < "$t")" "one y|two|"
@@ -214,6 +270,18 @@ bash "$F/attempt.sh" "$C" clear build:7; has "clear resets a key" "$(bash "$F/at
 ledger "$C" set runs 60
 out=$(bash "$F/attempt.sh" "$C" verify); has "the run budget stops the line" "$out" "EXHAUSTED run budget"
 bash "$F/attempt.sh" "$C" unblock >/dev/null; has "unblock clears the counts" "$(bash "$F/attempt.sh" "$C" verify)" "ATTEMPT 1 of 3 (run 1 of"
+# the same gate failure twice in a row stops the stage before its cap
+gatefail() { bash "$F/gate.sh" frame "$C" factory/frame >/dev/null 2>&1; }
+bash "$F/attempt.sh" "$C" unblock >/dev/null
+bash "$F/attempt.sh" "$C" frame >/dev/null; gatefail; gatefail
+has "one failure is retried, however often the gate ran" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 2 of 3"
+gatefail; out=$(bash "$F/attempt.sh" "$C" frame); is "the same failure again stops the stage" "$?" 3
+has "and says so" "$out" "EXHAUSTED frame: the last two attempts failed the gate the same way"
+out=$(bash "$F/attempt.sh" "$C" frame); is "and it stays stopped" "$?" 3
+bash "$F/attempt.sh" "$C" clear frame; has "clear resets it" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 1 of 3"
+gatefail; bash "$F/attempt.sh" "$C" frame >/dev/null; echo '# x' > "$C/.factory/brief.md"; gatefail
+has "a different failure is progress" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 3 of 3"
+rm -f "$C/.factory/brief.md"; bash "$F/attempt.sh" "$C" unblock >/dev/null
 has "a session takes the lock" "$(bash "$F/lock.sh" "$C" acquire s1)" "locked by s1"
 out=$(bash "$F/lock.sh" "$C" acquire s2); is "a second session is refused" "$?" 3
 has "and told who holds it" "$out" "LOCKED by s1"

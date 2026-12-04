@@ -33,7 +33,7 @@ Tell the human the repo URL, and that you will open four checkpoint pull request
 
 For a stage with skill `<skill>`, branch `<branch>`, gate `<stage>`:
 
-1. `bash $F/attempt.sh <clone> <key>` (`<key>` is the stage, or `build:<n>` for a ticket). It counts the attempt and the product's run budget and prints `ATTEMPT <n> of <max>`. Exit 3, `EXHAUSTED`: do not start the runner; go to step 6. Then `bash $F/branch.sh <clone> <branch>`.
+1. `bash $F/attempt.sh <clone> <key>` (`<key>` is the stage, or `build:<n>` for a ticket). It counts the attempt and the product's run budget and prints `ATTEMPT <n> of <max>`. Exit 3, `EXHAUSTED` (the cap is spent, or the last two attempts failed the gate the same way): do not start the runner; go to step 6. Then `bash $F/branch.sh <clone> <branch>`.
 2. Start `bash $F/timer.sh` with `run_in_background: true`, then a `stage-runner` (Agent tool, `subagent_type: stage-runner`) with this prompt, filled in. Give paths and numbers, never pasted documents:
 
    ```
@@ -68,7 +68,7 @@ Never edit the product yourself to get a gate through, and never weaken a gate. 
 | spec | `write-spec` | `factory/spec` | spec.md sections; spec-review.md; GLOSSARY.md; committed | `⏸ Checkpoint 2: spec` |
 | security | seat `security-architect` | `factory/security` | security-review.md sections and `Verdict:` line; committed | `⏸ Checkpoint 3: security review` |
 | tickets | `slice-tickets` | `factory/tickets` | open spec issue; every issue in `.factory/out/tickets.txt` exists and is labelled, parented, with criteria and earlier-only blockers | `tickets: <N> issues under #<spec>` |
-| build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no product change after that sha, committed, check.sh green | the issue title; body starts `Closes #<n>` |
+| build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no change to the product or its checks after that sha, committed, no check weakened without its own explained commit (every stage that runs check.sh), check.sh green | the issue title; body starts `Closes #<n>` |
 | verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets | `verify: <verdict> (cycle <c>)` |
 | deploy | `deploy-pipeline` | `factory/deploy` | Dockerfile, deploy/base, overlays dev/qa/prod with the right namespace, `image: <slug>` untagged and `imagePullPolicy: IfNotPresent`, smoke.sh, runbook with Rollback; check.sh green | `deploy: image, manifests, smoke test` |
 | ship | `ship-release` | `factory/ship` | RELEASE.md names a new version and has Attention; CHANGELOG entry; check.sh green | `ship: v<X.Y.Z>` |

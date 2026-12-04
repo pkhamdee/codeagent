@@ -39,6 +39,10 @@ Run from the factory root. All are safe to run again.
 
 A promotion makes sure the image is in the registry, lands the pin by fleet PR, waits until Flux applied exactly that commit and every Deployment rolled out, runs the product's `deploy/smoke.sh <url>` from that commit (without the factory's credentials, with a deadline), and records a GitHub Deployment on the product repo. Its last line is `LIVE <env> ...` or `FAILED <env> ...`.
 
+## After a release
+
+The watcher (`scripts/watch.sh install`) reruns each live release's own smoke test against prod every `prod_check_min` minutes. Two failures in a row open an issue on the product's repo; the first pass after that closes it. It never rolls back, because a release that worked and then stopped is usually its environment. It says nothing while the cluster is off.
+
 ## When prod fails its smoke test
 
 `promote.sh ... --after-merge` marks the GitHub Release as a pre-release that failed in production, then:
