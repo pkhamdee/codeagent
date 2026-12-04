@@ -73,6 +73,8 @@ A skill that was never run is a draft. See [references/testing-skills-with-subag
 2. **With the skill.** Give another fresh subagent the same task and the skill's path. It should do Y.
 3. **Under pressure.** Add what makes agents cut corners: a time limit, sunk cost, an instruction that conflicts. Each new excuse it finds gets an answer in the skill.
 
+After a change to `build-ticket`, `tdd-loop`, `review-change`, a seat, or the guard, run `python3 tests/eval/run.py 3` and compare the new row in `tests/eval/results.tsv` with the last. It costs money: tell the human first. A lower pass rate means the change is not ready.
+
 For a stage skill, also run the stage for real on a small idea. `/factory` refuses (`UNREVIEWED`) while `.claude/` differs from `origin/main`, so ask the human to start Claude Code with `FACTORY_UNREVIEWED=1 claude` for this test:
 
 Run `/factory "a tiny idea"` and stop at the checkpoint after the stage, or start a `stage-runner` on an existing clone with the conductor's prompt template. Then run `gate.sh` and read the stage's artifact.

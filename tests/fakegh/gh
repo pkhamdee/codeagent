@@ -120,6 +120,16 @@ try:
         print(f"https://github.com/{repo}/issues/{n}")
     elif a[:2] == ["issue", "close"]:
         next(i for i in db["issues"] if i["repo"] == repo and i["number"] == int(a[2]))["state"] = "CLOSED"
+    elif a[:2] == ["issue", "edit"]:
+        i = next(i for i in db["issues"] if i["repo"] == repo and i["number"] == int(a[2]))
+        if opt("--body-file") or opt("-F"):
+            i["body"] = Path(opt("--body-file") or opt("-F")).read_text()
+        elif opt("--body") or opt("-b"):
+            i["body"] = opt("--body") or opt("-b")
+    elif a[:2] == ["issue", "comment"]:
+        i = next(i for i in db["issues"] if i["repo"] == repo and i["number"] == int(a[2]))
+        f = opt("--body-file") or opt("-F")
+        i.setdefault("comments", []).append({"body": Path(f).read_text() if f else opt("--body") or opt("-b")})
     elif a[:2] == ["issue", "view"]:
         out(next(i for i in db["issues"] if i["repo"] == repo and i["number"] == int(a[2])))
     elif a[:2] == ["release", "view"]:

@@ -136,6 +136,12 @@ python3 tests/guard_test.py  # the guard's allow and deny cases
 
 CI runs both on every pull request, on macOS and on Linux (`.github/workflows/ci.yml`).
 
+```bash
+python3 tests/eval/run.py 3  # a real stage-runner builds one small fixed ticket, three times
+```
+
+The eval answers what those tests cannot: does a changed skill, seat, or model still build well? It runs against a fake GitHub, grades with the build gate and with tests the agent never sees, and adds the pass rate, time, and cost to `tests/eval/results.tsv`. It starts Claude, so it costs money and CI does not run it.
+
 ## Adding and changing skills
 
 Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill and use it in verify-product." The `forge-skill` skill checks it for hidden text, network calls, and credential access, copies it from `vendor/`, bends it, wires it in, and tests it. A stage skill's contract with the conductor is its case in `factory/scripts/gate.sh` and its row in the conductor's stage table. Change both sides together.
@@ -152,7 +158,7 @@ CLAUDE.md                  rules every run follows
 .claude/skills/            stage skills and discipline skills
 .claude/agents/            stage-runner, reviewer, cold-reader, adversary, security-architect
 .claude/hooks/guard.py     the brake
-tests/                     the factory's own tests (fake gh, bare remotes)
+tests/                     the factory's own tests (fake gh, bare remotes); eval/ measures real builds
 docs/BOT-SETUP.md          give the factory its own GitHub identity
 ideas/                     TEMPLATE.md; inbox/ for idea files
 learnings/                 what each product taught the factory
