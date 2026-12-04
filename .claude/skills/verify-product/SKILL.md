@@ -32,6 +32,15 @@ When something passes too easily, suspect the way you observed it before you tru
 
 Walk the spec's user stories the same way, in batches. Pay most attention to first run from an empty state, bad input, and the failure paths. Check each line of the spec's Review focus, and each required control in `.factory/security-review.md`: try the bad input, read the response headers.
 
+**A product with a web UI** also gets these checks, on one page of every kind it serves, each error page included. Tests and user stories pass without them. Use a headless browser you install in a temp dir, never the human's own browser, which is logged in to things.
+
+- **Errors.** No console errors and no failed requests, apart from an error page's own status.
+- **Width.** At 320, 375 and 1440 px the page itself does not scroll sideways. Look at the 375 px screenshot: when what the reader came for is off to the side, say so under Notes.
+- **Keyboard.** Tab reaches everything a mouse can use, boxes that scroll included, and the keys work there. Check Chromium and WebKit: Chromium makes scrolling boxes reachable by itself, Safari does not. WebKit's Tab skips links by default: use Option+Tab for those.
+- **axe-core.** Confirm each WCAG A or AA violation by using the page. A clean run does not prove the page accessible.
+
+Run the same checks on a page you broke on purpose, so you know they can fail. Something a user cannot read or do is a ticket. The rest goes under Notes for the human.
+
 ## 4. Interrogate
 
 Use the `interrogate` skill. Adversaries attack the product, and only findings proven by a run survive. Give them the brief's intent and the clone path.
@@ -76,4 +85,4 @@ Never relax a predicate to reach `VERIFIED`. If a predicate is wrong or cannot b
 
 Log the verdict and each issue filed with `decision-log`. Commit on the run's branch: `verify: <verdict>, N issues`. Never push. Remove the temp clone.
 
-Sources: pstack `figure-it-out` (three verdicts, whole checked against the predicate), `create-verification-skill` (proof standards), `interrogate`, `prove-it-works`; superpowers `verification-before-completion`.
+Sources: pstack `figure-it-out` (three verdicts, whole checked against the predicate), `create-verification-skill` (proof standards), `interrogate`, `prove-it-works`; superpowers `verification-before-completion`; affaan-m/ecc `browser-qa` (the web UI checks).
