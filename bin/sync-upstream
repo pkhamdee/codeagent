@@ -1,18 +1,56 @@
 #!/usr/bin/env bash
-# Refresh vendor/ from the four upstream repos. vendor/ is a reference shelf:
-# nothing in .claude/skills changes. Use `git diff vendor/` afterward to see what
-# moved upstream, then decide what to pull into the blended skills.
+# Fill vendor/ from the upstream commits pinned in vendor/VERSIONS.md. vendor/ is a reference
+# shelf: nothing in .claude/skills changes.
+#
+# sync-upstream                   restore vendor/ to the pinned commits
+# sync-upstream check             what moved upstream, with a link to read each diff; changes nothing
+# sync-upstream pin <source> <sha>   move one pin to a commit you have read, then sync
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+versions="$root/vendor/VERSIONS.md"
+sources="pstack superpowers mattpocock software-factory-agent"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 ex=(--exclude='*.jpg' --exclude='*.png' --exclude='*.gif' --exclude='*.mp4' --exclude='*.webp' --exclude='.git' --exclude='node_modules')
+die() { echo "error: $*" >&2; exit 1; }
 
-fetch() { git clone --depth 1 -q "https://github.com/$1.git" "$tmp/$2"; }
-fetch cursor/plugins pstack
-fetch obra/superpowers superpowers
-fetch mattpocock/skills mattpocock
-fetch pkhamdee/software-factory-agent sfa
+repo_of() {
+  case "$1" in
+    pstack) echo cursor/plugins ;;
+    superpowers) echo obra/superpowers ;;
+    mattpocock) echo mattpocock/skills ;;
+    software-factory-agent) echo pkhamdee/software-factory-agent ;;
+    *) die "unknown source '$1' (one of: $sources)" ;;
+  esac
+}
+pin_of() { awk -F' *[|] *' -v s="$1" '$2 == s { print $4 }' "$versions"; }
+is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+
+moved=""; newsha=""
+case "${1:-}" in
+  "") ;;
+  check)
+    for s in $sources; do
+      r=$(repo_of "$s"); old=$(pin_of "$s"); new=$(git ls-remote "https://github.com/$r.git" HEAD | cut -f1)
+      is_sha "$new" || die "could not read the head of $r"
+      if [ "$old" = "$new" ]; then echo "$s: up to date"; else echo "$s: $new  https://github.com/$r/compare/$old...$new"; fi
+    done
+    exit 0 ;;
+  pin)
+    moved=${2:?usage: sync-upstream pin <source> <sha>}; newsha=${3:?usage: sync-upstream pin <source> <sha>}
+    repo_of "$moved" >/dev/null
+    is_sha "$newsha" || die "a pin is a full 40-character commit sha, not '$newsha'" ;;
+  *) die "usage: sync-upstream [check | pin <source> <sha>]" ;;
+esac
+
+# Fetch everything before touching vendor/, so a failure changes nothing.
+for s in $sources; do
+  sha=$(pin_of "$s"); [ "$s" = "$moved" ] && sha=$newsha
+  is_sha "$sha" || die "no pinned commit for $s in vendor/VERSIONS.md"
+  git init -q "$tmp/$s"
+  git -C "$tmp/$s" fetch -q --depth 1 "https://github.com/$(repo_of "$s").git" "$sha"
+  git -C "$tmp/$s" checkout -q --detach "$sha"
+done
 
 rsync -a --delete "${ex[@]}" "$tmp/pstack/pstack/skills" "$tmp/pstack/pstack/agents" "$root/vendor/pstack/"
 rsync -a --delete "${ex[@]}" "$tmp/pstack/pstack/docs/guide" "$root/vendor/pstack/docs/"
@@ -21,20 +59,12 @@ for r in superpowers mattpocock; do
   rsync -a --delete "${ex[@]}" "$tmp/$r/skills" "$root/vendor/$r/"
   cp "$tmp/$r/LICENSE" "$tmp/$r/README.md" "$root/vendor/$r/"
 done
-mkdir -p "$root/vendor/software-factory-agent"
-rsync -a --delete "${ex[@]}" --exclude logs "$tmp/sfa/.claude/agents" "$tmp/sfa/.claude/skills" "$tmp/sfa/.claude/hooks" "$root/vendor/software-factory-agent/"
-cp "$tmp/sfa/LICENSE" "$tmp/sfa/README.md" "$tmp/sfa/CLAUDE.md" "$root/vendor/software-factory-agent/"
+sfa="$tmp/software-factory-agent"
+rsync -a --delete "${ex[@]}" --exclude logs "$sfa/.claude/agents" "$sfa/.claude/skills" "$sfa/.claude/hooks" "$root/vendor/software-factory-agent/"
+cp "$sfa/LICENSE" "$sfa/README.md" "$sfa/CLAUDE.md" "$root/vendor/software-factory-agent/"
 
-{
-  echo "# Upstream versions"
-  echo
-  echo "Synced $(date -u +%Y-%m-%d)."
-  echo
-  echo "| Source | Repo | Commit |"
-  echo "| --- | --- | --- |"
-  echo "| pstack | cursor/plugins (pstack/) | $(git -C "$tmp/pstack" rev-parse HEAD) |"
-  echo "| superpowers | obra/superpowers | $(git -C "$tmp/superpowers" rev-parse HEAD) |"
-  echo "| mattpocock | mattpocock/skills | $(git -C "$tmp/mattpocock" rev-parse HEAD) |"
-  echo "| software-factory-agent | pkhamdee/software-factory-agent | $(git -C "$tmp/sfa" rev-parse HEAD) |"
-} > "$root/vendor/VERSIONS.md"
-echo "vendor/ refreshed. Review with: git diff --stat vendor/"
+if [ -n "$moved" ]; then
+  sed -e "s/$(pin_of "$moved")/$newsha/" -e "s/^Synced .*/Synced $(date -u +%Y-%m-%d)./" "$versions" > "$tmp/versions"
+  cat "$tmp/versions" > "$versions"
+fi
+echo "vendor/ matches its pins. Review with: git diff --stat vendor/"

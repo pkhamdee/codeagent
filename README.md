@@ -118,6 +118,7 @@ The tag-based workflow of eshop-infra: one `release/<major>.x` branch per major 
 - **Who approves.** Only an approver's merges and slash comments count at a checkpoint (`approvers` in `factory.toml`, default you). Give the factory its own GitHub account ([docs/BOT-SETUP.md](docs/BOT-SETUP.md)) and approval becomes something GitHub enforces: the brief, the spec, the security review, and prod pins cannot merge without your review. Until then the factory acts as you, and `bot.sh status` says so.
 - **What the factory writes is marked.** Every pull request description, issue, and comment it posts starts with `🤖 codeagent`, so you can tell its words from yours even while it uses your account. The guard refuses an agent's issue or comment without the marker.
 - **The guard hook** (`.claude/hooks/guard.py`) knows a factory agent by the `agent_type` Claude Code gives subagents. Factory agents write only in their product clone, `learnings/`, and temp dirs. They cannot push, open, comment on, review, or merge pull requests, tag, release, change repo settings, touch the cluster, handle tokens, reach a repository that is not a factory product, write the factory's own files, or start any agent but the review seats. In your own session, a merge goes through `land.sh`, which never merges a checkpoint.
+- **The factory runs only reviewed instructions.** It refuses to start a run while `.claude/` or `CLAUDE.md` differs from what is merged on `origin/main`, or while an extra skill, agent, or hook sits there. To try a skill before merging it, start Claude Code with `FACTORY_UNREVIEWED=1 claude`. This does not cover your personal skills and plugins, or `.claude/settings.local.json`.
 - **Agent-written scripts run without your credentials.** A product's `check.sh` and smoke test run with an empty home and environment (no `gh` login, no git credentials, no kubeconfig) and a deadline.
 - **Brakes are code**: attempts per stage, a run budget per product, a stage timeout, one conductor per product (`attempt.sh`, `timer.sh`, `lock.sh`; limits in `factory.toml`).
 - **Everything is reviewable on GitHub**: issues, pull requests with CI, the review record of every ticket, the decision log, Deployments, and the fleet repo's history of every promotion and rollback.
@@ -135,7 +136,7 @@ CI runs both on every pull request, on macOS and on Linux (`.github/workflows/ci
 
 ## Adding and changing skills
 
-Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill and use it in verify-product." The `forge-skill` skill copies from `vendor/`, bends it, wires it in, and tests it. A stage skill's contract with the conductor is its case in `factory/scripts/gate.sh` and its row in the conductor's stage table. Change both sides together.
+Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill and use it in verify-product." The `forge-skill` skill checks it for hidden text, network calls, and credential access, copies it from `vendor/`, bends it, wires it in, and tests it. A stage skill's contract with the conductor is its case in `factory/scripts/gate.sh` and its row in the conductor's stage table. Change both sides together.
 
 ## Layout
 

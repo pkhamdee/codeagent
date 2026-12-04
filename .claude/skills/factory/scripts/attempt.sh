@@ -16,6 +16,7 @@ case "$key" in
   unblock) grep -v -E '^(attempts\.|runs=)' "$clone/.factory/ledger" > "$clone/.factory/ledger.tmp" || true
            mv "$clone/.factory/ledger.tmp" "$clone/.factory/ledger"; echo "counts cleared"; exit 0 ;;
 esac
+require_reviewed
 max=$(cfg max_attempts 3); maxruns=$(cfg max_runs 60)
 n=$(( $(ledger "$clone" get "attempts.$key" || echo 0) + 0 )); r=$(( $(ledger "$clone" get runs || echo 0) + 0 ))
 if [ "$n" -ge "$max" ]; then echo "EXHAUSTED $key: $max attempts used. Stop the line (a build ticket: give it up) and tell the human."; exit 3; fi

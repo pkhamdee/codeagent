@@ -39,6 +39,8 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", "flux reconcile kustomization x", 2),
     ("stage-runner", "Bash", "gh api -X POST repos/o/x/deployments", 2),
     ("stage-runner", "Bash", "gh issue view 3 -R o/x --json body", 0),
+    ("", "Bash", "FACTORY_UNREVIEWED=1 bash .claude/skills/factory/scripts/attempt.sh c spec", 2),
+    ("stage-runner", "Bash", "export FACTORY_UNREVIEWED=1", 2),
     ("stage-runner", "Bash", "gh issue view 3", 2),                       # no -R
     ("stage-runner", "Bash", "gh issue close 12 -R o/other", 2),          # not a product
     ("stage-runner", "Bash", "gh issue list -R o/fleet", 2),              # the fleet is not a product

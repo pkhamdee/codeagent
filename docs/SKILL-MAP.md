@@ -69,7 +69,7 @@ software-factory-agent's conductor is prose: "wait for all checks passing". Ours
 | `prototype` | mattpocock `prototype`; superpowers spike rule | Lives under `.factory/prototypes/`. |
 | `domain-model` | mattpocock `domain-modeling` | Questions to the human removed. |
 | `writing` | pstack `technical-writing`, `unslop` | Condensed, with the originals as references. |
-| `forge-skill` | superpowers `writing-skills`; mattpocock `writing-for-agents`; pstack `correct` | Adds the adopt-from-vendor steps and the wiring contract with the conductor (`gate.sh` and its stage table). |
+| `forge-skill` | superpowers `writing-skills`; mattpocock `writing-for-agents`; pstack `correct` | Adds the adopt-from-vendor steps, a safety review before adoption (`scripts/scan.py`), and the wiring contract with the conductor (`gate.sh` and its stage table). |
 
 ### Seats
 

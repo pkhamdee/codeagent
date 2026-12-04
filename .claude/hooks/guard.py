@@ -116,6 +116,7 @@ always = [
     (r"\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]+\s+)*[\"']?(/|~|\$HOME|\$\{HOME\})/?[\"']?(\s|$|\*)", "recursive delete of / or the home directory"),
     (r"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z)?sh\b", "piping a download into a shell"),
     (GITPUSH + r"[^;&|]*(--force\b|-f\b)", "force push"),
+    (r"\bFACTORY_UNREVIEWED=", "skipping the factory's own review check (the human sets it when starting Claude Code)"),
     (r"\b(npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b", "package publish"),
 ]
 for pat, what in always:

@@ -25,6 +25,8 @@ Paths. `F=.claude/skills/factory/scripts`, `P=.claude/skills/platform/scripts`, 
 
 **Take the lock** before touching a clone, in every mode: make up a session id once (`conductor-<6 random characters>`) and `bash $F/lock.sh <clone> acquire <id>`. `LOCKED by ...`: another session is working this product; tell the human and stop (they may say it is dead: `lock.sh <clone> steal <id>`). Acquire again with the same id at each checkpoint to keep it fresh, and `release` when the line finishes or stops.
 
+**`UNREVIEWED`** from `provision.sh`, `lock.sh`, or `attempt.sh` means the factory's own instructions differ from what was merged on `origin/main`. It is not a failed gate: stop the line, give the human the files it lists, and start no runner. Never commit, push, revert, or delete those files to get past it. They may be the human's work, or the evidence of tampering.
+
 Tell the human the repo URL, and that you will open four checkpoint pull requests for them to review on GitHub.
 
 ## 1. How every stage runs

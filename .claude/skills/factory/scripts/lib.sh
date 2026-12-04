@@ -9,6 +9,27 @@ export GH_PROMPT_DISABLED=1 NO_COLOR=1
 die() { echo "error: $*" >&2; exit 1; }
 info() { echo "$*" >&2; }
 
+# require_reviewed: refuse to run on factory instructions nobody reviewed. CLAUDE.md and everything
+# tracked in .claude/ must match the newest commit this checkout shares with origin/main, and
+# nothing extra may sit where Claude Code loads instructions from. Being behind main is fine.
+# FACTORY_UNREVIEWED=1 skips it: the human sets it when starting Claude Code, to try a skill before
+# merging it. The guard refuses a command that sets it, so a session cannot give itself the pass.
+require_reviewed() {
+  local base changed
+  [ "${FACTORY_UNREVIEWED:-}" = 1 ] && return 0
+  base=$(git -C "$FACTORY_ROOT" merge-base HEAD origin/main 2>/dev/null) \
+    || die "UNREVIEWED: cannot compare the factory with origin/main. Run 'git fetch origin' in $FACTORY_ROOT."
+  changed=$(cd "$FACTORY_ROOT" && {
+    git diff --name-only --no-renames "$base" -- .claude CLAUDE.md || echo "(git diff failed)"
+    # No --exclude-standard: an ignored file loads just the same.
+    git ls-files -o -- .claude/skills .claude/agents .claude/hooks .claude/commands .claude/rules \
+      | { grep -vE '(^|/)(\.DS_Store|__pycache__/.*)$' || true; }
+  } | sort -u)
+  [ -z "$changed" ] && return 0
+  echo "$changed" | sed 's/^/  /' >&2
+  die "UNREVIEWED: the factory files above are not what is on origin/main. A human reviews them, then merges or removes them."
+}
+
 # cfg <key> <default>: read a `key = value` line from factory.local.toml (this machine's own
 # settings, not committed), else factory.toml (the shared defaults), else the default.
 cfg() {
