@@ -187,10 +187,11 @@ YAML
 fi
 
 # ---------------------------------------------------------------- HTTPS
-if [ -n "$TLS_RESOLVER" ] && [ ! -f "$FC/$FLEET_PATH/traefik-config.yaml" ]; then
+# Written every time, so a change here reaches a cluster that is already set up. No change, no pull request.
+if [ -n "$TLS_RESOLVER" ]; then
   git -C "$FC" checkout -q -B "platform/tls-$(basename "$FLEET_PATH")" origin/main
   cat > "$FC/$FLEET_PATH/traefik-config.yaml" <<YAML
-# k3s's bundled Traefik: Let's Encrypt certificates (HTTP-01 on port 80), kept on a volume.
+# k3s's bundled Traefik: Let's Encrypt certificates (TLS-ALPN-01, which needs only port 443), kept on a volume.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
@@ -225,8 +226,7 @@ spec:
       $TLS_RESOLVER:
         acme:
           storage: /data/acme.json
-          httpChallenge:
-            entryPoint: web
+          tlsChallenge: true
 YAML
   fleet_pr "platform/tls-$(basename "$FLEET_PATH")" "platform: HTTPS from Let's Encrypt ($TLS_RESOLVER)" \
     "Traefik gets certificates for each app host on first request. Apps opt in through their fleet pin files."
