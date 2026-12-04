@@ -127,6 +127,25 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", "docker run --privileged alpine id", 2),
     ("stage-runner", "Bash", "docker run --rm -v $PWD:/src -p 8080:8080 a:try", 0),
     ("stage-runner", "Bash", "DOCKER_HOST=unix:///Users/a/.rd/docker.sock docker run -d a:try", 0),
+    # one line never joins the next
+    ("stage-runner", "Bash", "git commit -qm 'x\n\nCo-Authored-By: A <a@b.c>'\nbash .claude/skills/factory/scripts/gate.sh build c b 3", 0),
+    ("stage-runner", "Bash", "git commit -q -F - <<E\nit's done\nE\nhead -n 5 x", 0),
+    ("stage-runner", "Bash", "npm test | tee out.txt\ncat .claude/skills/writing/SKILL.md", 0),
+    ("stage-runner", "Bash", "git pu\\\nsh origin b", 2),
+    ("stage-runner", "Bash", "docker run \\\n --privileged alpine", 2),
+    ("stage-runner", "Bash", "docker run -e 'A=1\n2' --privileged alpine", 2),
+    ("stage-runner", "Bash", "ls\n.claude/skills/factory/scripts/land.sh c b t f", 2),
+    ("stage-runner", "Bash", "ls # don't\ndocker run -e 'A=1\n2' --privileged alpine", 2),
+    # a document may name a command; a script may not run it
+    ("stage-runner", "Bash", "cat > README.md <<'E'\nNever use `env -i` or git push.\nE\ngit add -A", 0),
+    ("stage-runner", "Bash", "cat > README.md <<'E'\ntext\nE\ngit push", 2),
+    ("stage-runner", "Bash", "cat > x.sh <<'E'\ngit push\nE", 2),
+    ("stage-runner", "Bash", "cat > x.md <<E\n$(git push)\nE", 2),
+    ("stage-runner", "Bash", "cat > x.md <<'E'\ngit push\nE\nbash x.md", 2),
+    ("stage-runner", "Bash", "cat > x.md <<'E' | sh\ngit push\nE", 2),
+    ("stage-runner", "Bash", "bash <<'E'\ngit push\nE", 2),
+    ("stage-runner", "Bash", "cat > .claude/skills/x/SKILL.md <<'E'\ntext\nE", 2),
+    ("stage-runner", "Bash", "env -i PORT=0 node server.js", 2),
 ]
 bad = 0
 for agent, tool, arg, want in CASES:

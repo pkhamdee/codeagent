@@ -1,11 +1,11 @@
 ---
 name: deploy-pipeline
-description: Factory stage after verify. Make a verified product deployable to the factory's platform (dev, qa, prod on its Kubernetes cluster, with Flux): a container image, Kustomize base and overlays, a health endpoint, a smoke test, an environment variable manifest, CI that builds the image, and a deployment runbook with rollback. Use when the conductor starts a deploy run, or when asked to make a product deployable.
+description: Factory stage after the last ticket. Make a built product deployable to the factory's platform (dev, qa, prod on its Kubernetes cluster, with Flux): a container image, Kustomize base and overlays, a health endpoint, a smoke test, an environment variable manifest, CI that builds the image, and a deployment runbook with rollback. Use when the conductor starts a deploy run, or when asked to make a product deployable.
 ---
 
 # Make it deployable
 
-The product is verified. Your job is everything that gets the same artifact running in dev, QA, and prod, and proven there. Read the `platform` skill first: it says how environments, images, and promotions work. You write files in the product repo. The conductor onboards the product to Flux and promotes it; you never apply anything to the cluster.
+Every ticket is built, and verification runs on what you deploy to dev. Your job is everything that gets the same artifact running in dev, QA, and prod, and proven there. Read the `platform` skill first: it says how environments, images, and promotions work. You write files in the product repo. The conductor onboards the product to Flux and promotes it; you never apply anything to the cluster.
 
 If a previous attempt failed its promotion, the prompt has the rollout or smoke output. Start with the `diagnose` skill on that.
 
@@ -29,7 +29,7 @@ A static site has no server: serve its build with a small, pinned web server ima
 - Runs as a non-root user, listens on a port above 1024, has a health endpoint (`/healthz`) that answers 200 when the process can serve.
 - `.dockerignore` keeps `.git`, `node_modules`, tests, and `.factory/` out.
 
-Build it and run it once to prove it. `bash .claude/skills/platform/scripts/where.sh <slug>` (from the factory root) prints this machine's facts, among them `docker_host=`; then `DOCKER_HOST=<that> docker build -t <slug>:try <clone>`, run the container, `curl` the health endpoint and the main page, stop it, remove the `:try` image.
+Build it and run it once to prove it. `bash .claude/skills/platform/scripts/where.sh <slug>` (from the factory root) prints this machine's facts, among them `docker_host=`; then `DOCKER_HOST=<that> docker build -t <slug>:try <clone>`, run the container, `curl` the health endpoint and the main page, stop it, remove the `:try` image. Build and run it once more from a clone made with `umask 077`, and once with `DOCKER_BUILDKIT=0`. Where one cannot work, name the requirement beside the command in `docs/deployment.md`.
 
 ## 3. Manifests
 
@@ -55,6 +55,7 @@ Check every overlay builds: `kubectl kustomize deploy/overlays/<env>`.
 
 `deploy/smoke.sh <base-url>`, executable, exits 0 only when the deployed product works for a user:
 
+- starts by checking each tool it uses (`command -v curl`), and exits at once with one line that names the missing one;
 - waits up to 60 seconds for the health endpoint;
 - takes the base URL as its only argument (`http://...` on a laptop, `https://...` on a server) and never assumes a host;
 - fetches the main page and checks text a user would see;

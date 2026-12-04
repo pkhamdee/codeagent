@@ -236,14 +236,30 @@ unported() {
   done
 }
 
-# deployment_state <owner/repo> <env> <sha>: the state of the latest Deployment of exactly this
-# commit to the environment (success, failure, ...), or nothing when there is none.
+# The domain apps are served under (factory.toml app_domain): <slug>-dev.<domain>,
+# <slug>-qa.<domain>, <slug>.<domain>. "localhost" on a laptop; a public domain on a server.
+APP_DOMAIN=$(cfg app_domain localhost)
+# A Traefik certificate resolver name (factory.toml tls_resolver) turns on HTTPS with Let's Encrypt.
+TLS_RESOLVER=$(cfg tls_resolver "")
+app_host() { case "$2" in prod) echo "$1.$APP_DOMAIN" ;; *) echo "$1-$2.$APP_DOMAIN" ;; esac; }   # <slug> <env>
+app_url() { if [ -n "$TLS_RESOLVER" ]; then echo "https://$(app_host "$1" "$2")"; else echo "http://$(app_host "$1" "$2")"; fi; }
+
+# deployment_state <clone> <env> <sha>: what this cluster's latest Deployment of exactly this commit
+# to the environment recorded (success, failure), or nothing when there is none. Clusters share a
+# product's Deployments, so only a status with this cluster's own URL counts. That also skips the
+# "inactive" GitHub adds when another Deployment succeeds. Returns 1 when GitHub could not be read.
 deployment_state() {
-  local id; id=$(gh api "repos/$1/deployments?environment=$2&sha=$3" --jq '.[0].id // empty' 2>/dev/null)
-  [ -n "$id" ] && gh api "repos/$1/deployments/$id/statuses" --jq '.[0].state // empty' 2>/dev/null
+  local repo url ids id state
+  repo=$(repo_of "$1"); url=$(app_url "$(basename "$1")" "$2")
+  ids=$(gh api "repos/$repo/deployments?environment=$2&sha=$3" --jq '.[].id' 2>/dev/null) || return 1
+  for id in $ids; do
+    state=$(gh api "repos/$repo/deployments/$id/statuses" --jq "[.[] | select(.environment_url == \"$url\")][0].state // empty" 2>/dev/null) || return 1
+    [ -n "$state" ] && { echo "$state"; return 0; }
+  done
+  return 0
 }
-# qa_passed <clone> <sha>: QA's latest Deployment of exactly this commit succeeded.
-qa_passed() { [ "$(deployment_state "$(repo_of "$1")" qa "$2")" = success ]; }
+# qa_passed <clone> <sha>: this cluster's QA passed exactly this commit.
+qa_passed() { [ "$(deployment_state "$1" qa "$2")" = success ]; }
 
 # wait_checks <repo> <pr> <branch> <clone>: wait until every check on the PR is done.
 # Prints nothing and returns 0 when all passed; prints the reason and returns 1 otherwise.

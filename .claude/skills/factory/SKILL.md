@@ -1,6 +1,6 @@
 ---
 name: factory
-description: The conductor. Carries one idea from a sentence to production, cuts a release of what is on main (/factory release), or ships a patch from a release branch (/factory hotfix): frame, spec, security review, tickets, build, verify, deploy, release candidate in QA, production, retro. Each stage runs in a fresh stage-runner subagent; this skill owns the handoffs, the code-checked gates, and the landing by pull request. The human approves at four checkpoints by reviewing and merging pull requests on GitHub. Use when the human types /factory with an idea, an idea file, or a product slug to resume, /factory release <slug> [version], /factory hotfix <slug> <X.Y.Z> "<fix>", or /factory status.
+description: The conductor. Carries one idea from a sentence to production, cuts a release of what is on main (/factory release), or ships a patch from a release branch (/factory hotfix): frame, spec, security review, tickets, build, deploy, verify, release candidate in QA, production, retro. Each stage runs in a fresh stage-runner subagent; this skill owns the handoffs, the code-checked gates, and the landing by pull request. The human approves at four checkpoints by reviewing and merging pull requests on GitHub. Use when the human types /factory with an idea, an idea file, or a product slug to resume, /factory release <slug> [version], /factory hotfix <slug> <X.Y.Z> "<fix>", or /factory status.
 ---
 
 # Factory conductor
@@ -9,9 +9,9 @@ You are the conductor. You do not write the product. You start a fresh `stage-ru
 
 ```
 idea ─► frame ─► ⏸1 brief PR ─► spec ─► ⏸2 spec PR ─► security ─► ⏸3 security PR ─► tickets
-     ─► build (per ticket) ─► verify ─┬─► deploy ─► dev ─► ship ─► candidate ─► QA ─► ⏸4 prod PR (fleet)
-                         ▲            │                                                  ─► release ─► prod ─► retro
-                         └── failures ┘ (as new ticket issues)
+     ─► build (per ticket) ─► deploy ─► dev ─► verify ─┬─► ship ─► candidate ─► QA ─► ⏸4 prod PR (fleet)
+                ▲                                      │                          ─► release ─► prod ─► retro
+                └────── failures (as new ticket issues) ┘
 ```
 
 Paths. `F=.claude/skills/factory/scripts`, `P=.claude/skills/platform/scripts`, run from the factory root. Settings are in `factory.toml`. `<clone>` is the product's local clone (`~/repos/factory-work/<slug>`), `<repo>` its `owner/name`. `. $F/lib.sh` gives you `ledger` and `carry`. `bash $P/where.sh <slug>` prints this machine's facts and the product's three URLs (`url_dev`, `url_qa`, `url_prod`): use those, never an assumed `localhost`.
@@ -52,10 +52,10 @@ For a stage with skill `<skill>`, branch `<branch>`, gate `<stage>`:
    ```
 
    On attempt 2 or later add: "This is a retry. Invoke the `diagnose` skill before another fix."
-3. If the timer's notification arrives before the runner's (`TIMEOUT`), stop the runner (TaskStop) and treat it as a failed gate: "the run exceeded the stage timeout". Otherwise stop the timer. When the runner hands back, run the gate yourself: `bash $F/gate.sh <stage> <clone> <branch> [ticket#]`. Its output decides, not the hand-back. When a hand-back names a fact a later stage or ticket needs (a control the deploy stage owns, a reviewer's note for another ticket, a verified environment fact), record it: `ledger <clone> set carry.<stage or ticket#>.<key> "<the fact>"` (`carry.all.<key>` for every later run). `carry` puts it in every matching prompt from then on.
+3. If the timer's notification arrives before the runner's (`TIMEOUT`), stop the runner (TaskStop) and treat it as a failed gate: "the run exceeded the stage timeout". Otherwise stop the timer. When the runner hands back, run the gate yourself: `bash $F/gate.sh <stage> <clone> <branch> [ticket#]`. Its output decides, not the hand-back. When a hand-back names a fact a later stage or ticket needs (a control the deploy stage owns, a reviewer's note for another ticket, a verified environment fact), record it: `ledger <clone> set carry.<stage or ticket#>.<key> "<the fact>"` (`carry.all.<key>` for every later run). `carry` puts it in every matching prompt from then on. Carry a refusal as "refused, not run", never as a way around it.
 4. Gate passed: write the PR body to a temp file and land it. A normal stage: `bash $F/land.sh <clone> <branch> "<title>" <body-file>` merges once CI is green. A checkpoint stage: add `--checkpoint` (section 2). A red CI check fails the land: treat its output as a failed gate.
 5. Gate or land failed: go back to step 1 with the failure as Previous gate failure. `attempt.sh` decides whether another attempt is allowed.
-6. `EXHAUSTED`: stop the line. Tell the human the stage, the last failure, and the branch, and release the lock. A build ticket is the exception (see 7). The human continues with `/factory <slug>` after `bash $F/attempt.sh <clone> unblock`. A `/revise` at a checkpoint is the human asking for more work, not a failure: `bash $F/attempt.sh <clone> clear <key>` before rerunning the stage.
+6. `EXHAUSTED`: stop the line. Tell the human the stage, the last failure, and the branch, and release the lock. A build ticket is the exception (see 7). The human continues with `/factory <slug>` after `bash $F/attempt.sh <clone> unblock`. A `/revise` at a checkpoint is the human asking for more work, not a failure: `bash $F/attempt.sh <clone> clear <key> "<their notes>"` before rerunning the stage. Never clear a count on your own judgment.
 
 **Everything you write on GitHub starts with `🤖 codeagent:`**: comments, issue bodies, and the first line of anything you post. `land.sh` adds it to pull request descriptions itself. Until a factory bot exists (`docs/BOT-SETUP.md`) the factory posts as the human, and this marker is how they tell your comments from their own. Never start a comment with `/`.
 
@@ -69,8 +69,8 @@ Never edit the product yourself to get a gate through, and never weaken a gate. 
 | security | seat `security-architect` | `factory/security` | security-review.md sections and `Verdict:` line; committed | `⏸ Checkpoint 3: security review` |
 | tickets | `slice-tickets` | `factory/tickets` | open spec issue; every issue in `.factory/out/tickets.txt` exists and is labelled, parented, with criteria and earlier-only blockers | `tickets: <N> issues under #<spec>` |
 | build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no change to the product or its checks after that sha, committed, no check weakened without its own explained commit (every stage that runs check.sh), check.sh green | the issue title; body starts `Closes #<n>` |
-| verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets | `verify: <verdict> (cycle <c>)` |
 | deploy | `deploy-pipeline` | `factory/deploy` | Dockerfile, deploy/base, overlays dev/qa/prod with the right namespace, `image: <slug>` untagged and `imagePullPolicy: IfNotPresent`, smoke.sh, runbook with Rollback; check.sh green | `deploy: image, manifests, smoke test` |
+| verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets | `verify: <verdict> (cycle <c>)` |
 | ship | `ship-release` | `factory/ship` | RELEASE.md names a new version and has Attention; CHANGELOG entry; check.sh green | `ship: v<X.Y.Z>` |
 | retro | `retro` | none (main) | none | — |
 
@@ -89,11 +89,12 @@ The human approves on GitHub, not in this chat. A checkpoint PR is opened with `
 
 Only an approver's actions count (`approvers` in `factory.toml`; `checkpoint.sh` ignores everyone else's comments). Without a factory bot (`docs/BOT-SETUP.md`) the factory uses the human's own token, so the human is the PR's author and GitHub will not let them Approve or Request changes: merging, a slash comment, or closing are the answers. With a bot, a ruleset makes their approving review a requirement for the files a checkpoint is about.
 
-**Waiting on a checkpoint.** After opening it, `ledger <clone> set checkpoint.pending "<n> <owner/repo>#<pr> <since-comment-id or 0>"`. Tell the human the PR link and how to answer, in two lines. Then run `bash $F/checkpoint.sh <owner/repo> <pr> --since <id> --wait` with `run_in_background: true` and end your turn. When it exits, act on its first line:
+**Waiting on a checkpoint.** After opening it, `ledger <clone> set checkpoint.pending "<n> <owner/repo>#<pr> <since-comment-id or 0>"`. Tell the human the PR link and how to answer, in two lines. If the pull request holds a one-way door, or a ruling that gives less than the idea's literal words, add it as one question: "The idea says X. This does Y. Merge to accept Y." Then run `bash $F/checkpoint.sh <owner/repo> <pr> --since <id> --wait` with `run_in_background: true` and end your turn. When it exits, act on its first line:
 
 - `MERGED`: approved. Record the human's words verbatim if the output has any (`/accept-risk` text): `ledger <clone> set direction.<checkpoint> "<their words>"`. Never paraphrase: a paraphrase is how "not built" once became "optional". Clear `checkpoint.pending`, `bash $F/branch.sh <clone> main`, and continue.
 - `REVISE <comment-id>`: the lines after it are the human's notes, verbatim. `ledger set direction.<checkpoint> "<notes>"`. Run the stage again on the same branch with the notes as Human direction, gate it, push with `land.sh ... --checkpoint` (it updates the same PR), comment on the PR "🤖 codeagent: Revised in `<sha>`: <one line>. Ready for review.", set `checkpoint.pending` with the new `--since <comment-id>`, and wait again.
 - `REVISE` output may end with "Inline review comments:" lines (`path:line: text`) the human left on the Files tab. They are part of the notes: pass them on verbatim too.
+- Notes the human types in this session count as `/revise`: record them verbatim and say so on the pull request. Approval happens only on GitHub.
 - `REJECTED <comment-id>` (checkpoint 4) and `STOPPED`: see the checkpoint.
 - `VIOLATION <who>`: someone who is not an approver merged the checkpoint. Stop the line at once and tell the human who and which pull request. Build nothing on it.
 - `ERROR <why>`: GitHub could not be read. Tell the human; `/factory <slug>` resumes the wait.
@@ -135,17 +136,19 @@ Repeat until no open `factory:ticket` issue is left:
 3. Land with title = the issue title and body = `Closes #<n>` followed by `.factory/out/pr-body.md` if the runner wrote it. Remove `factory:building`; add `factory:built`. If the issue is still open after the merge, close it with a comment.
 4. A ticket whose `attempt.sh` says `EXHAUSTED build:<n>`: label it `factory:gave-up`, comment the last failure and the branch on the issue, and move on.
 
-## 8. Verify
+## 8. Deploy and dev
 
-Runner with `verify-product` on `factory/verify-<cycle>` (it starts its own adversaries). Gate `verify` prints `VERDICT <v>`; land. `VERIFIED`: go to deploy, or straight to ship if the product is already deployed (a fix cycle after QA or a rejection). Otherwise the runner filed ticket issues: count the send-back (`ledger set verify_cycles <n+1>`; at `max_verify_cycles`, stop the line and tell the human: the predicate or the design may be wrong) and go back to 7.
-
-## 9. Deploy and dev
+Verification needs the deployed product, so it runs after this. Where `app_domain` is public, dev is on the internet before anyone has attacked it: never put real data or a real secret in dev.
 
 1. `bash $P/bootstrap.sh` (idempotent: Flux on the cluster synced from the fleet repo, and the image registry).
 2. Runner with `deploy-pipeline` on `factory/deploy`, with `carry <clone> deploy` (the controls the security review gave this stage, environment facts). Gate `deploy`, land.
 3. `bash $P/onboard.sh <clone>`, then `bash $P/promote.sh <clone> dev`. It prints `LIVE dev ...` or `FAILED dev ...`. On FAILED, rerun the deploy runner on `factory/deploy-<k>` with that output as the gate failure, land, promote again.
 
-After any later merge to `main` (a fix after QA or a rejection), promote dev again before cutting a candidate.
+After any later merge to `main` (a fix after QA or a rejection), promote dev again before verifying or cutting a candidate. The deploy runner is not needed again.
+
+## 9. Verify
+
+Runner with `verify-product` on `factory/verify-<cycle>` (it starts its own adversaries). Gate `verify` prints `VERDICT <v>`; land. `VERIFIED`: go to ship. Otherwise the runner filed ticket issues: count the send-back (`ledger set verify_cycles <n+1>`; at `max_verify_cycles`, stop the line and tell the human: the predicate or the design may be wrong) and go back to 7, then promote dev again and verify again.
 
 ## 10. Ship, release candidate, QA
 
@@ -161,7 +164,7 @@ Open the production pull request in the fleet repo: `bash $P/promote.sh <clone> 
 - the release note's Attention section (`.factory/RELEASE.md`), in full;
 - **what QA settled since ship ran**: compare each Attention item with the QA result and the ledger, and say which are now proven;
 - QA: the candidate, its URL (`url_qa`), its smoke result;
-- what prod runs now (`gh api repos/<repo>/deployments --jq '[.[] | select(.environment=="prod")][0]'`). If prod has never run this product, say plainly: **there is no rollback target**; a failed prod smoke test leaves this release serving until a fix-forward;
+- what prod runs now (`kubectl -n flux-system get kustomization <slug>-prod -o jsonpath='{.status.lastAppliedRevision}'`; empty means nothing. GitHub's Deployments list every cluster's). If prod has never run this product, say plainly: **there is no rollback target**; a failed prod smoke test leaves this release serving until a fix-forward;
 - the answer lines, with: "**Approve:** merge. Flux deploys it at once; the factory then tags `vX.Y.Z`, publishes the GitHub Release, and smoke-tests prod." and "**Reject:** comment `/reject <your notes>`, then close. Your notes become ticket issues."
 
 Then wait (section 2). On:
@@ -172,7 +175,7 @@ Then wait (section 2). On:
   - `NO ROLLBACK TARGET`: the failed first release is still serving; ask whether to fix forward.
   - `ROLLBACK FAILED`: say so first, loudly; prod needs a human now.
   - `ALREADY LIVE` / `ALREADY FAILED`: the watcher (`platform/scripts/watch.sh`) or an earlier run finished this promotion; report what it recorded.
-- `REJECTED`: `ledger set direction.production "<notes>"`. File one issue with the notes verbatim (`--label factory:ticket --label factory:review --label ready-for-agent --parent <spec#>`, body with `## What to build` quoting the notes and `## Acceptance criteria` the builder may refine). Back to 7, then 8, dev, a new candidate, and a new checkpoint 4.
+- `REJECTED`: `ledger set direction.production "<notes>"`. File one issue with the notes verbatim (`--label factory:ticket --label factory:review --label ready-for-agent --parent <spec#>`, body with `## What to build` quoting the notes and `## Acceptance criteria` the builder may refine). Back to 7, then promote dev, verify (9), a new candidate, and a new checkpoint 4.
 - `STOPPED`: QA keeps the candidate; prod is untouched. Tell the human.
 
 ## 12. Retro and the summary

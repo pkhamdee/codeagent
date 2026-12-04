@@ -115,7 +115,7 @@ fi
 
 if [ "$mode" = after ]; then
   [ "$(pin_commit "$f" prod)" = "$sha" ] || die "prod's pin on the fleet's main is $(pin_commit "$f" prod), not $sha. Has the human merged the production pull request?"
-  case "$(deployment_state "$repo" prod "$sha")" in
+  case "$(deployment_state "$clone" prod "$sha")" in
     success) echo "ALREADY LIVE: an earlier run proved it"; echo "LIVE prod $target ($sha) at $url"; exit 0 ;;
     failure|error) echo "ALREADY FAILED: an earlier run recorded the failure and handled the rollback"; echo "FAILED prod $target"; exit 1 ;;
   esac

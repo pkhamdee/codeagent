@@ -26,5 +26,6 @@ else
   base=${base:-$main}
   git -C "$clone" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null || die "no branch origin/$base"
   git -C "$clone" checkout -q -B "$target" "origin/$base"
+  rm -f "$clone/.factory/out/pr-body.md"   # an earlier ticket's description
 fi
 echo "$target"

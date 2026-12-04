@@ -180,7 +180,7 @@ deploy)
       || fail "deploy/overlays/$env does not put its objects in namespace $slug-$env"
     grep -qE "imagePullPolicy: (IfNotPresent|Never)" /tmp/factory-$$-$env.yaml \
       || fail "deploy/overlays/$env: containers must set imagePullPolicy: IfNotPresent (the image is pinned by digest from the cluster's registry)"
-    grep -qE "^[[:space:]]*image: $slug\$" /tmp/factory-$$-$env.yaml \
+    grep -qE "^[[:space:]]*(- )?image: $slug\$" /tmp/factory-$$-$env.yaml \
       || fail "deploy/overlays/$env: the product's container must use 'image: $slug' with no registry and no tag (Flux sets both at promotion)"
     # The fleet sets each environment's hostname by replacing the first Ingress rule's host.
     awk '/^kind: Ingress$/{i=1} /^---$/{i=0} i && /^[[:space:]]*- host: /{f=1} END{exit !f}' /tmp/factory-$$-$env.yaml \

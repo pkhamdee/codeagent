@@ -13,7 +13,7 @@ State the scope (a product at a path, a diff range, a design doc) and the intent
 
 ## Fan out
 
-Start three `adversary` agents in one message so they run in parallel. Give each the scope, the intent, its own working copy, and one angle. Their own copies keep them from colliding: `git clone <product> /tmp/adv-<slug>-<n>`.
+Start three `adversary` agents in one message so they run in parallel. Give each the scope, the intent, its own working copy, and one angle. Their own copies keep them from colliding: `git clone <product> /tmp/adv-<slug>-<n>`. Also give each one, word for word, every test that was refused or forbidden earlier, and say that it must not be run in any form.
 
 Angles for a product:
 

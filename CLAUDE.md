@@ -4,7 +4,7 @@ An idea-to-production software factory on Claude Code. You type `/factory "<idea
 
 ```
 frame ─► ⏸ brief PR ─► spec ─► ⏸ spec PR ─► security ─► ⏸ security PR ─► tickets ─► build (one run per ticket)
-      ─► verify ─► deploy ─► dev ─► ship ─► release candidate ─► QA ─► ⏸ prod PR (fleet) ─► prod ─► retro
+      ─► deploy ─► dev ─► verify ─► ship ─► release candidate ─► QA ─► ⏸ prod PR (fleet) ─► prod ─► retro
 ```
 
 ## Where things live
@@ -31,7 +31,8 @@ A factory run is a `stage-runner` (or a seat it starts) working for the conducto
 5. **Stay in your clone and on your branch.** Write only under the product clone, `learnings/`, or a temp dir. Commit on the branch your prompt names and never push: the conductor lands it. On GitHub, touch only your product's issues, with `-R <repo>`; never comment on or review a pull request (that is how the human answers a checkpoint), and never handle tokens. Start no agent but the seats your skill names. A hook enforces this.
 6. **Log decisions as you go** with the `decision-log` skill. One row per fork, ruling, revert, or verified unit.
 7. **Fresh seats get file paths, not pasted context.**
-8. **Read `principles` before design or review work**, and read the leaf file for any principle you apply.
+8. **A refusal stands.** When the guard or auto mode refuses a command, do not get the same effect another way: not reworded, split up, from a script, with another tool, or through a seat. If you cannot tell which part was refused, all of it was. Fixing what the message itself asks for (`-R <repo>`, the 🤖 marker) is not a way around it. Log the command as not run, with the exact refusal, and name it under Carry. Put every refused test in the brief of each seat you start.
+9. **Read `principles` before design or review work**, and read the leaf file for any principle you apply.
 
 ## Rules for the main session
 

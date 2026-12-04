@@ -64,7 +64,7 @@ try:
             out([d for d in reversed(db["deployments"]) if (d["repo"], d["environment"], d["sha"]) == m.groups()]); sys.exit(0)
         m = re.match(r"repos/([^/]+/[^/]+)/deployments/(\d+)/statuses", path)
         if m:
-            out([{"state": d["state"]} for d in db["deployments"] if d["id"] == int(m.group(2))]); sys.exit(0)
+            out([{"state": d["state"], "environment_url": d.get("url", "")} for d in db["deployments"] if d["id"] == int(m.group(2))]); sys.exit(0)
         if "rulesets" in path:
             out([]); sys.exit(0)
         sys.stderr.write(f"fake gh: unhandled api {path}\n"); sys.exit(3)

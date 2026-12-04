@@ -22,6 +22,8 @@ Requirements: Claude Code; `git`; `gh` 2.94+ logged in with `repo` and `workflow
 - **a Mac**: Rancher Desktop with Kubernetes on and the `dockerd` engine. Apps are served at `http://<name>.localhost`.
 - **a Linux server**: Docker and k3s (with its bundled Traefik). Apps are served on a domain you point at the server, over HTTPS from Let's Encrypt.
 
+Products reach dev before they are verified. On a server, dev is public.
+
 The first deploy installs Flux on the cluster from a private fleet repo it creates (`factory.toml`, `fleet_repo`).
 
 ## How it works
@@ -29,9 +31,9 @@ The first deploy installs Flux on the cluster from a private fleet repo it creat
 ```
 /factory "<idea>"
   frame ─► ⏸1 brief PR ─► spec ─► ⏸2 spec PR ─► security review ─► ⏸3 security PR ─► tickets
-  ─► build, one ticket at a time ─► verify ─┬─► deploy ─► dev ─► ship ─► release candidate ─► QA
-              ▲                             │                                       ─► ⏸4 prod PR (fleet) ─► prod ─► retro
-              └──── failures, as issues ────┘
+  ─► build, one ticket at a time ─► deploy ─► dev ─► verify ─┬─► ship ─► release candidate ─► QA
+              ▲                                              │       ─► ⏸4 prod PR (fleet) ─► prod ─► retro
+              └───────────── failures, as issues ────────────┘
 ```
 
 The `factory` skill is the conductor. It runs in your Claude Code session and does no product work itself. For each stage it starts a fresh `stage-runner` subagent that follows that stage's skill on its own branch. When the runner hands back, the conductor runs the stage's gate (`factory/scripts/gate.sh`, code, not the runner's say-so), then lands the branch on `main` by pull request once CI is green (`land.sh`). A failed gate goes back to a new runner with the reason, up to three times, or until it fails the same way twice in a row; retries start with the `diagnose` skill.
@@ -44,8 +46,8 @@ The `factory` skill is the conductor. It runs in your Claude Code session and do
 | security | `security-architect` seat, `security-review` skill | `security-review.md`: STRIDE threat model, mandatory controls, CLEAR or CRITICAL |
 | tickets | `slice-tickets` | a `factory:spec` issue and `factory:ticket` sub-issues with native blocked-by edges; every required security control becomes an acceptance criterion |
 | build | `build-ticket` | one ticket test-first on `issue/<n>-<slug>`, reviewed by a fresh `reviewer`, merged when CI is green; the merge closes the issue |
-| verify | `verify-product` | `verify-report.md` from a fresh clone, adversaries, a new issue per proven failure (back to build) |
 | deploy | `deploy-pipeline` | Dockerfile, Kustomize base and dev/qa/prod overlays, smoke test, runbook with rollback |
+| verify | `verify-product` | `verify-report.md` from a fresh clone and the product on dev, adversaries, a new issue per proven failure (back to build) |
 | ship | `ship-release` | README, CHANGELOG, `RELEASE.md` with the Attention section you read at checkpoint 4 |
 | retro | `retro` | `learnings/<slug>.md`: proposals to improve the factory |
 
@@ -103,7 +105,7 @@ Run the factory on an always-on machine and start Claude Code's Remote Control i
 The tag-based workflow of eshop-infra: one `release/<major>.x` branch per major series, release candidates `vX.Y.Z-rc.N` for QA, the release `vX.Y.Z` on the very commit QA passed.
 
 - **Versions.** The ship stage picks the next one: a **major** when the release breaks something a user or an operator relies on (each break listed first in the Attention section), a **minor** for new behavior, a **patch** for fixes. A version you name in the idea or in `/factory release` wins. The first major, `1.0.0`, creates `release/1.x`; `release/0.x` stays for patches.
-- **`/factory release <slug> [version]`** releases what is on `main` since the last release, without building anything new: verify, dev, ship, candidate, QA, then the production pull request.
+- **`/factory release <slug> [version]`** releases what is on `main` since the last release, without building anything new: dev, verify, ship, candidate, QA, then the production pull request.
 - **`/factory hotfix <slug> <X.Y.Z> "<fix>"`** patches an older series without anything new from `main`:
   1. the conductor files a `factory:hotfix` issue;
   2. the fix is built test-first on a branch from `release/<major>.x` and lands there by pull request, with its release note;

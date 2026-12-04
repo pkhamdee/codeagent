@@ -65,7 +65,7 @@ Start the `reviewer` agent with three paths and nothing else: `/tmp/ticket-<n>.m
 When the review returns:
 
 - **Spec issues, Critical, or Important findings.** Fix each one test-first, commit, then start a fresh `reviewer` scoped to the fix diff and the open findings. It answers addressed or not addressed for each, and flags new breakage in the fix diff only.
-- **Minor findings.** Log them as deferred, one row, and move on.
+- **Minor findings.** Log them as deferred, one row, and move on. To rule that a finding cannot happen, run the case first and cite the output. If you cannot run it, fix it or write the limit beside the documented command.
 - **A finding you believe is wrong.** Do not drop it silently. After the round cap, log a ruling saying why the code stands.
 - **Cannot verify from the diff.** Check each yourself against the code and say what you found in the log.
 - **A finding another ticket owns.** Put it on that ticket, where its builder reads first: `gh issue comment <other#> -R <repo> --body "🤖 codeagent: from the review of #<n>: <the finding>"`. Name it under Carry in your hand-back too.
