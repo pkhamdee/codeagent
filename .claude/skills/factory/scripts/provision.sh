@@ -7,6 +7,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 idea=${1:?usage: provision.sh <idea.md>}
+require_reviewed
 as_owner   # creating a repository, its labels and its rulesets needs the owner
 DOCKER_HOST=$(docker_host) docker info >/dev/null 2>&1 \
   || die "Docker is not reachable at $(docker_host) (factory.toml docker_host). Start Rancher Desktop, then run again."

@@ -6,7 +6,8 @@ product clone, learnings/, or a temp dir, and everything that moves code or chan
 (push, pull requests, tags, releases, repo settings, the cluster, image pushes, the conductor's
 scripts) is refused. So is anything that could pass for the human's approval (commenting on or
 reviewing a pull request), any repository that is not a factory product, any handling of
-tokens, and any write to the factory's own files. They are recognised by the `agent_type`
+tokens or credentials, skipping the product's git hooks, a container that can reach the whole
+machine, and any write to the factory's own files. They are recognised by the `agent_type`
 Claude Code puts in a subagent's hook input, and they may start only the factory's seats, so a
 nested agent of another type cannot slip out of these rules.
 
@@ -89,6 +90,21 @@ if tool in ("Agent", "Task"):
              "Do the work yourself, or hand back to the conductor.")
     sys.exit(0)
 
+# Where this machine keeps credentials. No factory agent reads them, with any tool.
+HOME = Path.home()
+SECRET_DIRS = (".ssh", ".aws", ".kube", ".gnupg", ".docker", ".netrc", ".git-credentials", ".npmrc", ".pypirc",
+               ".config/gh", ".config/codeagent", ".claude/.credentials.json", "Library/Keychains")
+if tool in ("Read", "Grep", "Glob"):
+    raw = inp.get("file_path") or inp.get("path") or ""
+    if confined and raw:
+        target = Path(raw).expanduser()
+        target = (target if target.is_absolute() else Path(call.get("cwd") or os.getcwd()) / target).resolve()
+        secrets = [(HOME / d).resolve() for d in SECRET_DIRS] + [Path(os.path.expanduser(cfg("bot_token_file", "~/.config/codeagent/bot-token"))).resolve()]
+        # A search from above a credential directory reads it too.
+        if any(inside(target, s) or (tool == "Grep" and inside(s, target)) for s in secrets):
+            deny(f"a factory agent never reads credentials. Refused: {target}")
+    sys.exit(0)
+
 if tool in ("Edit", "Write", "NotebookEdit"):
     if not confined:
         sys.exit(0)
@@ -116,6 +132,7 @@ always = [
     (r"\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]+\s+)*[\"']?(/|~|\$HOME|\$\{HOME\})/?[\"']?(\s|$|\*)", "recursive delete of / or the home directory"),
     (r"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z)?sh\b", "piping a download into a shell"),
     (GITPUSH + r"[^;&|]*(--force\b|-f\b)", "force push"),
+    (r"\bFACTORY_UNREVIEWED=", "skipping the factory's own review check (the human sets it when starting Claude Code)"),
     (r"\b(npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b", "package publish"),
 ]
 for pat, what in always:
@@ -127,6 +144,19 @@ SCRIPTS = r"\.claude/skills/(factory|platform)/scripts/(\w+)\.sh"
 RUNS = r"(?:^|[;&|(]\s*|\b(?:bash|sh|zsh|exec|source|\.)\s+)\S*" + SCRIPTS
 
 if confined:
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)   # without quoted text, so a message that mentions a flag is not the flag
+    if re.search(r"\bgit\b[^;&|]*(\s--no-verify\b|\bcommit\b[^;&|]*\s-[a-zA-Z]*n[a-zA-Z]*\b)", bare) or re.search(
+            r"\bgit\b[^;&|]*core\.hookspath[\"']?(\s*=|\s+(?![\"']?\.githooks\b)[\"']?[^\s;&|)>])|\bgit\b[^;&|]*--unset\S*\s+core\.hookspath", cmd, re.I):
+        deny("the product's git hooks (its secret scan) are never skipped. Fix what the hook reports.")
+    home = r"(?:~|\$HOME|\$\{HOME\}|/Users/[^/\s:\"']+|/home/[^/\s:\"']+|/root)"
+    names = "|".join(re.escape(d) for d in SECRET_DIRS)
+    if re.search(rf"{home}[\"']?/({names})(?![\w-])|(?:^|[\s\"'=@<])\.(ssh|aws|kube|gnupg)/", cmd) or re.search(
+            r"\bkubectl\b[^;&|]*(\b(get|describe)\b[^;&|]*\ssecrets?\b|\bconfig\s+view\b[^;&|]*--raw)", cmd):
+        deny("a factory agent never reads credentials.")
+    host = rf"[\"']?(?:/|{home}/?|/(?:Users|home|etc|var|private|root)/?|[^\s:,]*docker\.sock)[\"']?"
+    if re.search(rf"\bdocker\b[^;&|]*\s(--privileged\b|--(pid|ipc|userns|uts)[=\s]+host\b|--cap-add[=\s]+(ALL|SYS_ADMIN)\b"
+                 rf"|(-v|--volume)[=\s]*{host}:|--mount[=\s]+\S*(source|src)={host}(,|\s|$))", cmd):
+        deny("a container gets no access to the whole machine. Mount only the product clone.")
     for m in re.finditer(RUNS, cmd):
         if m.group(2) not in ("gate", "checkpoint", "where"):
             deny(f"{m.group(2)}.sh belongs to the conductor. Commit on your branch and hand back; "

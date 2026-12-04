@@ -108,6 +108,17 @@ fleet_lock() {
   trap 'rmdir "$FC/.git/factory.lock" 2>/dev/null' EXIT
 }
 
+# smoke_at <clone> <sha> <url>: that commit's own smoke test, run without the factory's credentials.
+smoke_at() {
+  local wt out rc mins; mins=$(cfg smoke_timeout_min 5)
+  wt=$(mktemp -d)/src; git -C "$1" worktree add -q --detach "$wt" "$2" || return 1
+  out=$(scrubbed "$wt" perl -e 'alarm shift; exec @ARGV' "$((mins * 60))" bash deploy/smoke.sh "$3" 2>&1); rc=$?
+  git -C "$1" worktree remove --force "$wt"
+  echo "$out" | tail -20
+  [ $rc -eq 142 ] && echo "the smoke test did not finish in $mins minutes"
+  return $rc
+}
+
 # ensure_image <clone> <slug> <sha>: the image for exactly this commit is in the registry, built
 # once. Prints its digest (sha256:...). An image that exists is never rebuilt, so what QA tested
 # is byte for byte what prod runs.

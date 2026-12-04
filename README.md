@@ -2,7 +2,7 @@
 
 Type an idea. Get a GitHub repository with an issue per ticket and a reviewed pull request per change, a threat model before any code, a verified product, and that product running in dev, QA, and production on your own Kubernetes, promoted by pull request and smoke-tested at every step. You approve four things along the way, by merging pull requests, from a laptop or your phone.
 
-codeagent is a software factory built from Claude Code skills. Its skills are blended from [pstack](https://github.com/cursor/plugins/tree/main/pstack), [superpowers](https://github.com/obra/superpowers), [mattpocock/skills](https://github.com/mattpocock/skills), and [software-factory-agent](https://github.com/pkhamdee/software-factory-agent). Its repository and release workflow follow eshop-infra's. [docs/SKILL-MAP.md](docs/SKILL-MAP.md) says what came from where.
+codeagent is a software factory built from Claude Code skills. Its skills are blended from [pstack](https://github.com/cursor/plugins/tree/main/pstack), [superpowers](https://github.com/obra/superpowers), [mattpocock/skills](https://github.com/mattpocock/skills), and [software-factory-agent](https://github.com/pkhamdee/software-factory-agent). Its repository and release workflow follow eshop-infra's, and some of its safeguards come from ideas in [ecc](https://github.com/affaan-m/ecc). [docs/SKILL-MAP.md](docs/SKILL-MAP.md) says what came from where.
 
 ## Quickstart
 
@@ -34,7 +34,7 @@ The first deploy installs Flux on the cluster from a private fleet repo it creat
               └──── failures, as issues ────┘
 ```
 
-The `factory` skill is the conductor. It runs in your Claude Code session and does no product work itself. For each stage it starts a fresh `stage-runner` subagent that follows that stage's skill on its own branch. When the runner hands back, the conductor runs the stage's gate (`factory/scripts/gate.sh`, code, not the runner's say-so), then lands the branch on `main` by pull request once CI is green (`land.sh`). A failed gate goes back to a new runner with the reason, up to three times; retries start with the `diagnose` skill.
+The `factory` skill is the conductor. It runs in your Claude Code session and does no product work itself. For each stage it starts a fresh `stage-runner` subagent that follows that stage's skill on its own branch. When the runner hands back, the conductor runs the stage's gate (`factory/scripts/gate.sh`, code, not the runner's say-so), then lands the branch on `main` by pull request once CI is green (`land.sh`). A failed gate goes back to a new runner with the reason, up to three times, or until it fails the same way twice in a row; retries start with the `diagnose` skill.
 
 | Stage | Skill | Produces |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ fleet repo (private) ──► Flux ──► <slug>-dev   <slug>-dev.<app_domai
 - **Hostnames are the cluster's, not the product's.** The fleet pins each environment's Ingress host to `app_domain`, so the same product runs at `*.localhost` on a laptop and on a public domain on a server. With `tls_resolver` set, Traefik gets Let's Encrypt certificates and redirects HTTP to HTTPS.
 - **Releases** follow the tag-based workflow: `release/N.x`, a candidate `vX.Y.Z-rc.N` for QA, and after your approval `vX.Y.Z` on the same commit. Only a candidate that passed QA can be released. The GitHub Release is a pre-release until prod's smoke test passes.
 - **Prod rolls back** when its smoke test fails: by itself, re-testing the old version, or, once the factory has its own GitHub identity, as a pull request for you to approve.
-- **A watcher** (`platform/scripts/watch.sh install`: launchd on macOS, a systemd timer on Linux) finishes a production merge when no session is running: it tags, smoke-tests, records, and rolls back without an agent.
+- **A watcher** (`platform/scripts/watch.sh install`: launchd on macOS, a systemd timer on Linux) finishes a production merge when no session is running: it tags, smoke-tests, records, and rolls back without an agent. After that it reruns the smoke test every `prod_check_min` minutes, opens an issue on the product's repo when prod fails twice in a row, and closes it when prod recovers.
 
 See the `platform` skill for the details and the commands that show what runs where.
 
@@ -117,9 +117,11 @@ The tag-based workflow of eshop-infra: one `release/<major>.x` branch per major 
 
 - **Who approves.** Only an approver's merges and slash comments count at a checkpoint (`approvers` in `factory.toml`, default you). Give the factory its own GitHub account ([docs/BOT-SETUP.md](docs/BOT-SETUP.md)) and approval becomes something GitHub enforces: the brief, the spec, the security review, and prod pins cannot merge without your review. Until then the factory acts as you, and `bot.sh status` says so.
 - **What the factory writes is marked.** Every pull request description, issue, and comment it posts starts with `🤖 codeagent`, so you can tell its words from yours even while it uses your account. The guard refuses an agent's issue or comment without the marker.
-- **The guard hook** (`.claude/hooks/guard.py`) knows a factory agent by the `agent_type` Claude Code gives subagents. Factory agents write only in their product clone, `learnings/`, and temp dirs. They cannot push, open, comment on, review, or merge pull requests, tag, release, change repo settings, touch the cluster, handle tokens, reach a repository that is not a factory product, write the factory's own files, or start any agent but the review seats. In your own session, a merge goes through `land.sh`, which never merges a checkpoint.
+- **The guard hook** (`.claude/hooks/guard.py`) knows a factory agent by the `agent_type` Claude Code gives subagents. Factory agents write only in their product clone, `learnings/`, and temp dirs. They cannot push, open, comment on, review, or merge pull requests, tag, release, change repo settings, touch the cluster, read credentials, skip git hooks, mount the whole machine in a container, reach a repository that is not a factory product, write the factory's own files, or start any agent but the review seats. In your own session, a merge goes through `land.sh`, which never merges a checkpoint.
+- **The factory runs only reviewed instructions.** It refuses to start a run while `.claude/` or `CLAUDE.md` differs from what is merged on `origin/main`, or while an extra skill, agent, or hook sits there. To try a skill before merging it, start Claude Code with `FACTORY_UNREVIEWED=1 claude`. This does not cover your personal skills and plugins, or `.claude/settings.local.json`.
 - **Agent-written scripts run without your credentials.** A product's `check.sh` and smoke test run with an empty home and environment (no `gh` login, no git credentials, no kubeconfig) and a deadline.
-- **Brakes are code**: attempts per stage, a run budget per product, a stage timeout, one conductor per product (`attempt.sh`, `timer.sh`, `lock.sh`; limits in `factory.toml`).
+- **A check is never weakened to pass it.** The gate refuses a branch that changes an existing check, CI or lint settings, or deletes or skips a test, unless a separate commit says what was wrong with the check. `check.sh` itself is reviewed like product code.
+- **Brakes are code**: attempts per stage, an early stop when a stage fails the same way twice, a run budget per product, a stage timeout, one conductor per product (`attempt.sh`, `timer.sh`, `lock.sh`; limits in `factory.toml`).
 - **Everything is reviewable on GitHub**: issues, pull requests with CI, the review record of every ticket, the decision log, Deployments, and the fleet repo's history of every promotion and rollback.
 
 The hook is a brake, not a sandbox: it matches commands by pattern, and an agent's own shell is not confined. Each stage is a full agent session and costs accordingly; a small product is dozens of runs.
@@ -133,9 +135,15 @@ python3 tests/guard_test.py  # the guard's allow and deny cases
 
 CI runs both on every pull request, on macOS and on Linux (`.github/workflows/ci.yml`).
 
+```bash
+python3 tests/eval/run.py 3  # a real stage-runner builds one small fixed ticket, three times
+```
+
+The eval answers what those tests cannot: does a changed skill, seat, or model still build well? It runs against a fake GitHub, grades with the build gate and with tests the agent never sees, and adds the pass rate, time, and cost to `tests/eval/results.tsv`. It starts Claude, so it costs money and CI does not run it.
+
 ## Adding and changing skills
 
-Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill and use it in verify-product." The `forge-skill` skill copies from `vendor/`, bends it, wires it in, and tests it. A stage skill's contract with the conductor is its case in `factory/scripts/gate.sh` and its row in the conductor's stage table. Change both sides together.
+Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill and use it in verify-product." The `forge-skill` skill checks it for hidden text, network calls, and credential access, copies it from `vendor/`, bends it, wires it in, and tests it. A stage skill's contract with the conductor is its case in `factory/scripts/gate.sh` and its row in the conductor's stage table. Change both sides together.
 
 ## Layout
 
@@ -149,7 +157,7 @@ CLAUDE.md                  rules every run follows
 .claude/skills/            stage skills and discipline skills
 .claude/agents/            stage-runner, reviewer, cold-reader, adversary, security-architect
 .claude/hooks/guard.py     the brake
-tests/                     the factory's own tests (fake gh, bare remotes)
+tests/                     the factory's own tests (fake gh, bare remotes); eval/ measures real builds
 docs/BOT-SETUP.md          give the factory its own GitHub identity
 ideas/                     TEMPLATE.md; inbox/ for idea files
 learnings/                 what each product taught the factory

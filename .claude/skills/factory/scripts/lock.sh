@@ -14,6 +14,7 @@ clone=${1:?usage: lock.sh <clone> acquire|release|status|steal [id]}; cmd=${2:?u
 f="$clone/.factory/out/lock"; mkdir -p "$clone/.factory/out"
 holder=""; since=0
 [ -f "$f" ] && { holder=$(sed -n 1p "$f"); since=$(sed -n 2p "$f"); }
+case "$cmd" in acquire|steal) require_reviewed ;; esac
 now=$(date +%s); stale=$(( $(cfg lock_stale_min 120) * 60 ))
 fresh() { [ -n "$holder" ] && [ $((now - since)) -lt "$stale" ]; }
 case "$cmd" in

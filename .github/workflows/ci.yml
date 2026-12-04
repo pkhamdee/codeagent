@@ -22,6 +22,8 @@ jobs:
         run: |
           command -v shellcheck >/dev/null || brew install shellcheck >/dev/null
           shellcheck -S error .claude/skills/*/scripts/*.sh tests/run.sh
+      - name: No hidden characters in what agents read
+        run: python3 .claude/skills/forge-skill/scripts/scan.py .claude CLAUDE.md > scan.txt || { grep '^HIDDEN' scan.txt; exit 1; }
       - name: Guard
         run: python3 tests/guard_test.py
       - name: Scripts

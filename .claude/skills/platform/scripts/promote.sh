@@ -94,15 +94,7 @@ wait_live() { # wait_live <sha>: Flux applied exactly this commit and every Depl
   kubectl -n "$slug-$env" rollout status deployment --timeout="${timeout_s}s" >&2 \
     || { echo "rollout in $slug-$env did not finish"; kubectl -n "$slug-$env" get pods; return 1; }
 }
-smoke() { # smoke <sha>: that commit's own smoke test, run without the factory's credentials
-  local wt out rc mins; mins=$(cfg smoke_timeout_min 5)
-  wt=$(mktemp -d)/src; git -C "$clone" worktree add -q --detach "$wt" "$1"
-  out=$(scrubbed "$wt" perl -e 'alarm shift; exec @ARGV' "$((mins * 60))" bash deploy/smoke.sh "$url" 2>&1); rc=$?
-  git -C "$clone" worktree remove --force "$wt"
-  echo "$out" | tail -20
-  [ $rc -eq 142 ] && echo "the smoke test did not finish in $mins minutes"
-  return $rc
-}
+smoke() { smoke_at "$clone" "$1" "$url"; }   # smoke <sha>
 
 err=""; out=""; previous=""; prev_digest=""
 if [ "$mode" = open ]; then

@@ -43,7 +43,8 @@ Then the tests:
 
 - Does each new test fail if the behavior it names breaks? A test that asserts nothing, asserts on a mock, or recomputes the answer the way the code does is a finding.
 - Is each test at a seam, or does it reach into internals?
-- Was a test weakened, skipped, or deleted in this diff? Why?
+- Was a test weakened, skipped, or deleted in this diff? Why? A looser assertion counts, and no gate sees it.
+- A `Check-change:` line in a commit message is the author's reason for changing a check. Test it against the diff: a check that was right and is now looser is Critical.
 
 Then the smell baseline. Each is a labelled judgement ("possible Feature Envy"), never a hard violation:
 
