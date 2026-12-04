@@ -5,16 +5,20 @@
 #                                   conductor must not start the runner.
 #                                   Also EXHAUSTED when the last two attempts failed the gate the
 #                                   same way: a third would repeat them.
-# attempt.sh <clone> clear <key>    forget a key's count (after a checkpoint revision, or a human's go-ahead)
+# attempt.sh <clone> clear <key> "<the human's words>"
+#                                   forget a key's count, after a checkpoint revision or the human's
+#                                   go-ahead. Their words are kept in the ledger as cleared.<key>.
 # attempt.sh <clone> unblock        forget every count (the human says carry on)
 #
 # The caps are factory.toml max_attempts (per stage or ticket) and max_runs (per product). They are
 # counted here, in code, so a long run cannot lose track of them.
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
-clone=${1:?usage: attempt.sh <clone> <key> | clear <key> | unblock}; key=${2:?usage}
+clone=${1:?usage: attempt.sh <clone> <key> | clear <key> <words> | unblock}; key=${2:?usage}
 case "$key" in
-  clear) k=${3:?usage: attempt.sh <clone> clear <key>}
+  clear) k=${3:?usage: attempt.sh <clone> clear <key> "<the human's words>"}
+         [ -n "${4:-}" ] || die "clearing a count needs the human's go-ahead: attempt.sh <clone> clear $k \"<their words>\""
+         ledger "$clone" set "cleared.$k" "$4"
          ledger "$clone" del "attempts.$k"; ledger "$clone" del "attempts.$k.failed"
          rm -f "$clone/.factory/out/gate-fail.${k/:/-}"; exit 0 ;;
   unblock) grep -v -E '^(attempts\.|runs=)' "$clone/.factory/ledger" > "$clone/.factory/ledger.tmp" || true

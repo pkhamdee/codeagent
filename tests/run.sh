@@ -165,6 +165,24 @@ Check-change: the check called a tool that no longer exists"; has "its own commi
 echo '# y' >> "$C/.factory/check.sh"; commit "$C" "again"; has "a later change needs its own reason" "$(gate7)" "$WEAK"
 fresh; git -C "$C" rm -q tests/test_a.py; commit "$C" "oops"; git -C "$C" revert --no-edit HEAD >/dev/null; has "undoing it is enough" "$(gate7)" "PASS build"
 
+# ---------------------------------------------------------------- a new branch, and the deploy gate
+C=$(newrepo web); mkdir -p "$C/.factory/out" "$C/docs" "$C/deploy/base" "$C"/deploy/overlays/{dev,qa,prod} "$FAKE/kbin"
+echo old > "$C/.factory/out/pr-body.md"; bash "$F/branch.sh" "$C" issue/1-a >/dev/null
+is "a new branch starts without an earlier pull request description" "$(ls "$C/.factory/out")" ""
+echo mine > "$C/.factory/out/pr-body.md"; bash "$F/branch.sh" "$C" main >/dev/null; bash "$F/branch.sh" "$C" issue/1-a >/dev/null
+is "a retry keeps its own" "$(cat "$C/.factory/out/pr-body.md")" mine
+touch "$C/Dockerfile" "$C/deploy/smoke.sh" "$C"/deploy/{base,overlays/dev,overlays/qa,overlays/prod}/kustomization.yaml
+echo '## Rollback' > "$C/docs/deployment.md"; echo 'exit 0' > "$C/.factory/check.sh"; commit "$C" deploy
+cat > "$FAKE/kbin/kubectl" <<'K'
+#!/bin/sh
+printf 'kind: Ingress\n  namespace: web-%s\n  - host: x\n---\n%s\n  imagePullPolicy: IfNotPresent\n' "$(basename "$2")" "$IMAGE"
+K
+chmod +x "$FAKE/kbin/kubectl"
+deploygate() { IMAGE="$1" PATH="$FAKE/kbin:$PATH" bash "$F/gate.sh" deploy "$C" issue/1-a 2>&1; }
+has "the deploy gate accepts the image line" "$(deploygate '  image: web')" "PASS deploy"
+has "also as the container's first key" "$(deploygate '  - image: web')" "PASS deploy"
+has "but never with a tag" "$(deploygate '  - image: web:1')" "must use 'image: web'"
+
 # ---------------------------------------------------------------- releases
 C=$(newrepo rel); R=tester/rel
 echo '# rel v0.1.0' > "$C/.factory/RELEASE.md"; commit "$C" notes; git -C "$C" push -q origin main
@@ -173,9 +191,13 @@ is  "it created release/0.x" "$(git -C "$C" ls-remote --heads origin release/0.x
 out=$(bash "$F/release.sh" "$C" final 0.1.0 2>&1); has "final needs the approved candidate named" "$out" "name the candidate"
 out=$(bash "$F/release.sh" "$C" final 0.1.0 "$rc" 2>&1); has "a candidate QA never passed is not released" "$out" "no successful QA Deployment"
 sha=$(git -C "$C" rev-parse "$rc^{commit}")
-db "d['deployments'].append({'repo':'$R','id':1,'environment':'qa','sha':'$sha','state':'failure'})"
+qa=$(app_url rel qa)
+db "d['deployments'].append({'repo':'$R','id':1,'environment':'qa','sha':'$sha','state':'failure','url':'$qa'})"
 out=$(bash "$F/release.sh" "$C" final 0.1.0 "$rc" 2>&1); has "nor one whose QA failed" "$out" "no successful QA Deployment"
-db "d['deployments'].append({'repo':'$R','id':2,'environment':'qa','sha':'$sha','state':'success'})"
+db "d['deployments'].append({'repo':'$R','id':2,'environment':'qa','sha':'$sha','state':'success','url':'https://rel-qa.other.example'})"
+out=$(bash "$F/release.sh" "$C" final 0.1.0 "$rc" 2>&1); has "nor one that passed only another cluster's QA" "$out" "no successful QA Deployment"
+db "d['deployments'].append({'repo':'$R','id':3,'environment':'qa','sha':'$sha','state':'success','url':'$qa'})"
+db "d['deployments'].append({'repo':'$R','id':4,'environment':'qa','sha':'$sha','state':'failure','url':'https://rel-qa.other.example'})"
 is  "a QA-passed candidate is released" "$(bash "$F/release.sh" "$C" final 0.1.0 "$rc" 2>/dev/null)" v0.1.0
 is  "the release tag is on the candidate's commit" "$(git -C "$C" rev-parse 'v0.1.0^{commit}')" "$sha"
 is  "the GitHub Release starts as a pre-release" "$(python3 -c "import json;print([r['prerelease'] for r in json.load(open('$FAKE/db.json'))['releases']][0])")" True
@@ -234,7 +256,7 @@ printf 'work_dir = "%s"\n' "$FAKE/work" > "$L"
 FL="$FAKE/work/_fleet"; rm -rf "$FL"; git init -q --bare "$FAKE/remotes/tester/fleet.git"; git init -q "$FL"; mkdir -p "$FL/clusters/local"
 bash -c ". '$F/lib.sh'; . '$P/fleet-lib.sh'; write_pin_file live prod $R; set_pin \"\$(pin_file live prod)\" prod $sha sha256:aa"
 commit "$FL" pins; git -C "$FL" remote add origin "https://github.com/tester/fleet.git"; git -C "$FL" push -q origin main
-db "d['deployments'].append({'repo':'$R','id':90,'environment':'prod','sha':'$sha','state':'success'})"
+db "d['deployments'].append({'repo':'$R','id':90,'environment':'prod','sha':'$sha','state':'success','url':'$(app_url live prod)'})"
 watch() { PATH="$FAKE/bin:$PATH" bash "$P/watch.sh" once 2>&1; }
 st="$C/.factory/out/prod-check"
 due() { sed_i -e 's/^[0-9]*/0/' "$st"; }
@@ -266,7 +288,10 @@ bash "$F/attempt.sh" "$C" build:7 >/dev/null; bash "$F/attempt.sh" "$C" build:7 
 out=$(bash "$F/attempt.sh" "$C" build:7); is "the cap stops a fourth attempt" "$?" 3
 has "and says so" "$out" "EXHAUSTED build:7"
 has "another key still runs" "$(bash "$F/attempt.sh" "$C" spec)" "ATTEMPT 1 of 3 (run 4 of"
-bash "$F/attempt.sh" "$C" clear build:7; has "clear resets a key" "$(bash "$F/attempt.sh" "$C" build:7)" "ATTEMPT 1 of 3"
+bash "$F/attempt.sh" "$C" clear build:7 "try again"; has "clear resets a key" "$(bash "$F/attempt.sh" "$C" build:7)" "ATTEMPT 1 of 3"
+out=$(bash "$F/attempt.sh" "$C" clear build:7 2>&1); has "clear needs the human's words" "$out" "needs the human's go-ahead"
+is "and keeps them" "$(ledger "$C" get cleared.build:7)" "try again"
+has "a refused clear clears nothing" "$(bash "$F/attempt.sh" "$C" build:7)" "ATTEMPT 2 of 3"
 ledger "$C" set runs 60
 out=$(bash "$F/attempt.sh" "$C" verify); has "the run budget stops the line" "$out" "EXHAUSTED run budget"
 bash "$F/attempt.sh" "$C" unblock >/dev/null; has "unblock clears the counts" "$(bash "$F/attempt.sh" "$C" verify)" "ATTEMPT 1 of 3 (run 1 of"
@@ -278,7 +303,7 @@ has "one failure is retried, however often the gate ran" "$(bash "$F/attempt.sh"
 gatefail; out=$(bash "$F/attempt.sh" "$C" frame); is "the same failure again stops the stage" "$?" 3
 has "and says so" "$out" "EXHAUSTED frame: the last two attempts failed the gate the same way"
 out=$(bash "$F/attempt.sh" "$C" frame); is "and it stays stopped" "$?" 3
-bash "$F/attempt.sh" "$C" clear frame; has "clear resets it" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 1 of 3"
+bash "$F/attempt.sh" "$C" clear frame "try again"; has "clear resets it" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 1 of 3"
 gatefail; bash "$F/attempt.sh" "$C" frame >/dev/null; echo '# x' > "$C/.factory/brief.md"; gatefail
 has "a different failure is progress" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 3 of 3"
 rm -f "$C/.factory/brief.md"; bash "$F/attempt.sh" "$C" unblock >/dev/null

@@ -1,6 +1,6 @@
 ---
 name: stage-runner
-description: Runs one factory stage (frame, spec, tickets, one ticket's build, verify, deploy, ship, retro) in a fresh context, by following that stage's skill. Started only by the factory conductor, with the product clone, repository, branch, stage, and gate in its prompt.
+description: Runs one factory stage (frame, spec, tickets, one ticket's build, deploy, verify, ship, retro) in a fresh context, by following that stage's skill. Started only by the factory conductor, with the product clone, repository, branch, stage, and gate in its prompt.
 tools: Bash, Read, Edit, Write, Glob, Grep, Agent, Skill, WebFetch, WebSearch
 ---
 

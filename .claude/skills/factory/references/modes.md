@@ -5,7 +5,7 @@ Read from `factory/SKILL.md` when one of these comes up. Section numbers refer t
 ## When QA fails
 
 `promote.sh ... qa` printed `FAILED qa`. First `bash $F/attempt.sh <clone> qa:<X.Y.Z>` counts the failed candidate; `EXHAUSTED` stops the line. Otherwise **triage first**: start a stage-runner with the `diagnose` skill, no branch, whose prompt gives the promote output and asks for one line in its hand-back: `CLASS product|deployment|environment` with the evidence. Then:
-   - **product** (the app misbehaves in QA): you file the issue yourself, so nothing depends on a runner remembering: `gh issue create -R <repo> --title "QA: <what failed> in vX.Y.Z-rc.N" --label factory:ticket --label factory:qa --label ready-for-agent --parent <spec#> --body-file <file>`, where the body has `## What to build` (the failure, the exact smoke output, what the brief requires) and `## Acceptance criteria` (`- [ ] a test reproduces the failure and passes`, `- [ ] deploy/smoke.sh passes against QA`). Then the build loop (7) for it, verify (8), promote dev, and a new candidate (step 2). The issue closes when its fix merges.
+   - **product** (the app misbehaves in QA): you file the issue yourself, so nothing depends on a runner remembering: `gh issue create -R <repo> --title "QA: <what failed> in vX.Y.Z-rc.N" --label factory:ticket --label factory:qa --label ready-for-agent --parent <spec#> --body-file <file>`, where the body has `## What to build` (the failure, the exact smoke output, what the brief requires) and `## Acceptance criteria` (`- [ ] a test reproduces the failure and passes`, `- [ ] deploy/smoke.sh passes against QA`). Then the build loop (7) for it, promote dev, verify (9), and a new candidate (step 2). The issue closes when its fix merges.
    - **deployment** (manifests, image, smoke script): rerun the deploy runner on `factory/deploy-<k>` with the output, land, promote dev, new candidate.
    - **environment** (the cluster, the network, an outside service): no code change fixes it. Stop the line and tell the human the evidence; QA keeps the failed candidate.
 
@@ -14,8 +14,8 @@ Read from `factory/SKILL.md` when one of these comes up. Section numbers refer t
 Release what is on `main` now, proven first, without building anything new. Use it after changes landed on `main` outside a full run (a forward-port, a human's own PR).
 
 1. `git -C <clone> fetch --tags`; the last release is `git -C <clone> tag -l 'v*' --sort=-v:refname | grep -vE -- '-rc\.' | head -1`. If `git -C <clone> log --oneline <last>..origin/main` is empty, say there is nothing to release and stop. Otherwise show the human that list in two lines.
-2. Verify (section 8) on `factory/verify-r<k>`. Not VERIFIED: the filed tickets go through the build loop (7) and verify again, as in a full run.
-3. Promote dev (`promote.sh <clone> dev`). FAILED: the deploy path of section 9.
+2. Promote dev (`promote.sh <clone> dev`). FAILED: the deploy path of section 8.
+3. Verify (section 9) on `factory/verify-r<k>`. Not VERIFIED: the filed tickets go through the build loop (7), promote dev, and verify again, as in a full run.
 4. Ship (section 10.1), with Carried forward naming the version if the human gave one (`ledger set direction.release "release as v<version>"`), else the ship runner picks it by its versioning rules. Then candidate, QA, and checkpoint 4 (sections 10 and 11), the retro (12).
 
 ## Hotfix mode: `/factory hotfix <slug> <X.Y.Z> "<fix>"`

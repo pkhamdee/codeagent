@@ -117,9 +117,9 @@ once)
     suspended=$(git -C "$FC" show "origin/main:$f" | sed -nE 's|^ *suspend: (true\|false) # pin: prod suspend$|\1|p' | head -1)
     [ "$suspended" = false ] && [ -n "$sha" ] && [ "$sha" != "$ZERO_SHA" ] && [ -d "$clone/.git" ] || continue
     repo=$(repo_of "$clone")
-    n=$(gh api "repos/$repo/deployments?environment=prod&sha=$sha" --jq length 2>/dev/null) || continue
-    if [ "$n" != 0 ]; then                          # already proven, or already recorded as failed
-      [ "$(deployment_state "$repo" prod "$sha")" = success ] && check_prod "$slug" "$clone" "$repo" "$sha"
+    state=$(deployment_state "$clone" prod "$sha") || continue
+    if [ -n "$state" ]; then                         # already proven, or already recorded as failed
+      [ "$state" = success ] && check_prod "$slug" "$clone" "$repo" "$sha"
       continue
     fi
     git -C "$clone" fetch -q --tags origin

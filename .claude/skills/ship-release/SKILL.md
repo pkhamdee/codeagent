@@ -1,6 +1,6 @@
 ---
 name: ship-release
-description: Factory stage after deploy. Turn a verified, deployable product into a release: docs a stranger can follow, a changelog, a version, and a release note whose Attention section the human reads before approving production. The conductor then cuts a release candidate, promotes it to QA, and after the human approves, releases and promotes it to prod. Use when the factory conductor starts a ship run, or when asked to cut a release.
+description: Factory stage after verify. Turn a verified, deployable product into a release: docs a stranger can follow, a changelog, a version, and a release note whose Attention section the human reads before approving production. The conductor then cuts a release candidate, promotes it to QA, and after the human approves, releases and promotes it to prod. Use when the factory conductor starts a ship run, or when asked to cut a release.
 ---
 
 # Ship the release
@@ -11,7 +11,7 @@ You prepare the release on the run's branch. The conductor does the rest, after 
 
 ## 1. Confirm the base
 
-Read `.factory/verify-report.md`. Its verdict must be `VERIFIED`, for `origin/main` or an ancestor with only docs since. Run `bash .factory/check.sh`. If either fails, stop and log it. Do not ship around a red check.
+Read `.factory/verify-report.md`. Its verdict must be `VERIFIED`, for `origin/main` or an ancestor with only docs since. The one exception is a Human direction in Carried forward to release anyway, together with the open issues the human was told about. Then the verdict and each open issue come first under Attention. An open issue the human was not told about stops the stage. A red `check.sh` always does. Run `bash .factory/check.sh`. If either fails, stop and log it. Do not ship around a red check.
 
 ## 2. Docs a stranger can follow
 

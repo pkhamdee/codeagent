@@ -139,11 +139,51 @@ for pat, what in always:
     if re.search(pat, cmd, re.I):
         deny(f"{what} is never allowed here. Find another way, or stop and say why.")
 
+
+def statements(src: str) -> str:
+    """The command as the confined rules read it: each unquoted line end becomes ';', so a pattern
+    cannot join one command to the next, and a continued line is one line. Text in a heredoc is
+    still read, except a document: `cat > x.md <<'E'` that the same command does not run."""
+    out, docs, i, quote, start = [], [], 0, "", 0
+    while i < len(src):
+        c = src[i]
+        if quote:
+            if c == "\\" and quote != "'":
+                out.append(src[i:i + 2]); i += 2; continue
+            if c == quote[-1]:
+                quote = ""
+        elif c == "\\":
+            out.append("" if src[i + 1:i + 2] == "\n" else src[i:i + 2]); i += 2; continue
+        elif c in "'\"":
+            quote = "$'" if c == "'" and src[i - 1:i] == "$" else c
+        elif c == "#" and (i == 0 or src[i - 1] in " \t\n;&|("):
+            end = src.find("\n", i); end = len(src) if end < 0 else end
+            out.append(src[i:end]); i = end; continue
+        elif src.startswith("<<<", i):
+            out.append("<<<"); i += 3; continue
+        elif c == "<" and (m := re.compile(r"<<-?[ \t]*(['\"]?)([\w-]+)\1").match(src, i)):
+            line = src[start:src.find("\n", i)] if "\n" in src[i:] else src[start:]
+            d = re.search(r"(?:^|[;&|])\s*cat\s*>>?\s*[\"']?([^\s;&|<>\"'()]+\.md)[\"']?\s*<<-?\s*(['\"])[\w-]+\2\s*$", line)
+            run = d and re.search(rf"(?:\b(?:bash|sh|zsh|source)|(?:^|[\s;&|])\.)\s+(?:-\S+\s+)*\S*{re.escape(os.path.basename(d.group(1)))}", src)
+            docs.append((m.group(2), bool(d) and not run)); out.append(m.group(0)); i = m.end(); continue
+        elif c == "\n":
+            i += 1
+            for word, document in docs:
+                end = re.compile(rf"^\t*{re.escape(word)}$", re.M).search(src, i)
+                if end:
+                    out.append("" if document else " ; " + statements(src[i:end.start()])); i = end.end()
+            docs, start = [], i
+            out.append(" ; "); continue
+        out.append(c); i += 1
+    return "".join(out)
+
+
 SCRIPTS = r"\.claude/skills/(factory|platform)/scripts/(\w+)\.sh"
 # Running a script: at the start of a command, or after bash/sh/exec. Reading or grepping one is fine.
 RUNS = r"(?:^|[;&|(]\s*|\b(?:bash|sh|zsh|exec|source|\.)\s+)\S*" + SCRIPTS
 
 if confined:
+    raw_cmd, cmd = cmd, statements(cmd)
     bare = re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)   # without quoted text, so a message that mentions a flag is not the flag
     if re.search(r"\bgit\b[^;&|]*(\s--no-verify\b|\bcommit\b[^;&|]*\s-[a-zA-Z]*n[a-zA-Z]*\b)", bare) or re.search(
             r"\bgit\b[^;&|]*core\.hookspath[\"']?(\s*=|\s+(?![\"']?\.githooks\b)[\"']?[^\s;&|)>])|\bgit\b[^;&|]*--unset\S*\s+core\.hookspath", cmd, re.I):
@@ -187,7 +227,7 @@ if confined:
             deny(f"{what} is not a factory agent's job. Commit on your branch and hand back to the conductor.")
     # What an agent writes on GitHub carries the marker, so the human can tell it was the factory.
     if re.search(r"\bgh\s+issue\s+(create|comment|edit)\b", cmd) and re.search(r"--body(-file)?\b|\s-[bF]\s", cmd):
-        text = cmd
+        text = raw_cmd
         m = re.search(r"(?:--body-file|-F)[\s=]+[\"']?([^\s\"';&|]+)", cmd)
         if m and m.group(1) != "-":
             try:

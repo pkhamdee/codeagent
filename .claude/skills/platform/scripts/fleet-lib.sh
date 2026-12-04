@@ -7,13 +7,6 @@ REG=$(cfg registry localhost:30500)
 # Where this cluster's files live in the fleet repo: one directory per cluster, so a
 # laptop's cluster and a server's can share one fleet repo without touching each other.
 FLEET_PATH=$(cfg fleet_path clusters/local)
-# The domain apps are served under (factory.toml app_domain): <slug>-dev.<domain>,
-# <slug>-qa.<domain>, <slug>.<domain>. "localhost" on a laptop; a public domain on a server.
-APP_DOMAIN=$(cfg app_domain localhost)
-# A Traefik certificate resolver name (factory.toml tls_resolver) turns on HTTPS with Let's Encrypt.
-TLS_RESOLVER=$(cfg tls_resolver "")
-app_host() { case "$2" in prod) echo "$1.$APP_DOMAIN" ;; *) echo "$1-$2.$APP_DOMAIN" ;; esac; }   # <slug> <env>
-app_url() { if [ -n "$TLS_RESOLVER" ]; then echo "https://$(app_host "$1" "$2")"; else echo "http://$(app_host "$1" "$2")"; fi; }
 ZERO_SHA=0000000000000000000000000000000000000000
 ZERO_DIGEST=sha256:0000000000000000000000000000000000000000000000000000000000000000
 pin_file() { echo "$FC/$FLEET_PATH/$1-$2.yaml"; }   # pin_file <slug> <env>

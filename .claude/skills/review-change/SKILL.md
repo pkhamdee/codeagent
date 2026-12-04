@@ -67,7 +67,7 @@ And the boundary: is external input parsed where it enters, and are secrets kept
 
 - **Critical.** Wrong behavior, data loss, a security hole, or a broken build.
 - **Important.** The change cannot be trusted until this is fixed: a missed requirement, fragile behavior, a test that proves nothing, verbatim duplication of a logic block, a swallowed error.
-- **Minor.** Polish. "Coverage could be broader." Naming preferences.
+- **Minor.** Polish. "Coverage could be broader." Naming preferences. Never Minor: an input, setting or machine on which a documented command, an acceptance criterion or a security control fails. That is Important, however rare.
 
 Not everything is Critical. If the ticket itself mandates something this rubric calls a defect, report it as Important and label it `ticket-mandated`.
 

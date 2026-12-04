@@ -1,6 +1,6 @@
 ---
 name: verify-product
-description: Factory stage after the last ticket. Prove the finished product against the brief's done predicates by driving it like a user, then let adversaries try to break it, and file a GitHub issue for every proven failure. Use when the factory conductor starts a verify run, or when asked whether a product is really done.
+description: Factory stage after the product is live on dev. Prove the finished product against the brief's done predicates by driving it like a user, then let adversaries try to break it, and file a GitHub issue for every proven failure. Use when the factory conductor starts a verify run, or when asked whether a product is really done.
 ---
 
 # Verify the product
@@ -14,6 +14,8 @@ Output: `.factory/verify-report.md` and evidence under `.factory/evidence/verify
 Clone the product from GitHub into a temp dir and work from the clone: `gh repo clone <repo> /tmp/verify-<slug>`. That is `main` as merged, the code a user gets. A product that only works in the directory where it was built is not done. Follow the README, and only the README, to install and start it. Every step the README leaves out is a finding.
 
 Run `bash .factory/check.sh` in the clone.
+
+The conductor has also deployed `main` to dev: `bash .claude/skills/platform/scripts/where.sh <slug>` (from the factory root) prints its address as `url_dev`. Check every predicate about a deployed product there, and one main user path. Use dev only as a user would: it may be public. Anything meant to break the product runs on a local copy.
 
 ## 2. Check each done predicate
 
@@ -43,7 +45,7 @@ Run the same checks on a page you broke on purpose, so you know they can fail. S
 
 ## 4. Interrogate
 
-Use the `interrogate` skill. Adversaries attack the product, and only findings proven by a run survive. Give them the brief's intent and the clone path.
+Use the `interrogate` skill. Adversaries attack the product, and only findings proven by a run survive. Give them the brief's intent and the clone path, and have one of them build and run the image from `docs/deployment.md`.
 
 ## 5. File tickets
 
