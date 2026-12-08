@@ -91,6 +91,8 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", ".claude/skills/factory/scripts/land.sh c b t f", 2),
     ("stage-runner", "Bash", "bash .claude/skills/factory/scripts/checkpoint.sh o/x 3", 0),
     ("stage-runner", "Bash", "bash .claude/skills/platform/scripts/where.sh x", 0),
+    ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/risk.sh {W}/x 3", 0),
+    ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/metrics.sh {W}/x end build:3 pass 1 1", 2),
     # skipping the product's git hooks
     ("stage-runner", "Bash", "git commit --no-verify -m x", 2),
     ("stage-runner", "Bash", f"git -C {W}/x commit -nm x", 2),

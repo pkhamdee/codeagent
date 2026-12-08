@@ -80,6 +80,19 @@ check_green() {
   [ $rc -eq 0 ] || fail ".factory/check.sh exited $rc. Last lines:
 $(echo "$out" | tail -40)"
 }
+# record <file> <name> <what to do when missing>: a review record with a verdict, for the code being
+# landed: its Reviewed sha is on this branch and no product code or check changed after it.
+record() {
+  local rv=$1 name=$2 rsha after
+  [ -f "$rv" ] || fail ".factory/reviews/$(basename "$rv") does not exist: $3"
+  grep -qE '^Verdict:[[:space:]]*(APPROVED|RULED)[[:space:]]*$' "$rv" \
+    || fail "$name needs a line 'Verdict: APPROVED', or 'Verdict: RULED' when rulings closed the open findings after the last round"
+  rsha=$(sed -nE 's/^Reviewed:[[:space:]]*([0-9a-f]{7,40})[[:space:]]*$/\1/p' "$rv" | head -1)
+  [ -n "$rsha" ] && git -C "$clone" merge-base --is-ancestor "$rsha" HEAD 2>/dev/null \
+    || fail "$name needs a line 'Reviewed: <sha>' naming a commit on this branch (the last one the reviewer saw)"
+  after=$(git -C "$clone" diff --name-only "$rsha" HEAD | grep -vE '^\.factory/(reviews/|evidence/|decisions\.tsv$)' | head -5)
+  [ -z "$after" ] || fail "code changed after $name ($rsha): $(echo $after). Get the change reviewed, then record the new sha."
+}
 tickets_json() {
   gh issue list -R "$repo" --label factory:ticket --state all --limit 1000 \
     --json number,title,state,body,labels,blockedBy,parent
@@ -142,16 +155,20 @@ build)
   [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria. Tick each, or end it with '(ruling: <why it stands unmet>)': $unticked"
   committed
   # The review is on record, for exactly the code being landed.
-  rv="$fd/reviews/issue-$ticket.md"
-  [ -f "$rv" ] || fail ".factory/reviews/issue-$ticket.md does not exist: save the reviewer's final report there"
-  grep -qE '^Verdict:[[:space:]]*(APPROVED|RULED)[[:space:]]*$' "$rv" \
-    || fail "the review record needs a line 'Verdict: APPROVED', or 'Verdict: RULED' when rulings closed the open findings after the last round"
-  rsha=$(sed -nE 's/^Reviewed:[[:space:]]*([0-9a-f]{7,40})[[:space:]]*$/\1/p' "$rv" | head -1)
-  [ -n "$rsha" ] && git -C "$clone" merge-base --is-ancestor "$rsha" HEAD 2>/dev/null \
-    || fail "the review record needs a line 'Reviewed: <sha>' naming a commit on this branch (the last one the reviewer saw)"
-  after=$(git -C "$clone" diff --name-only "$rsha" HEAD | grep -vE '^\.factory/(reviews/|evidence/|decisions\.tsv$)' | head -5)
-  [ -z "$after" ] || fail "code changed after the review ($rsha): $(echo $after). Get the change reviewed, then record the new sha."
-  check_green ;;
+  record "$fd/reviews/issue-$ticket.md" "the review record" "save the reviewer's final report there"
+  # A risky change needs a second, independent look before it merges on agent review alone.
+  risk=$(bash "$(dirname "$0")/risk.sh" "$clone" "$ticket" "$base" 2>&1) || fail "risk.sh could not grade the change: $risk"
+  level=$(echo "$risk" | sed -n 's/^RISK //p'); why=$(echo "$risk" | sed 1d | tr '\n' ';' | sed 's/;$//; s/;/; /g')
+  if [ "$level" != low ]; then
+    rr="$fd/reviews/issue-$ticket-risk.md"
+    seat="a second fresh reviewer"; [ "$level" = high ] && seat="an adversary"
+    record "$rr" "the $level-risk record" "this change is RISK $level ($why). Have $seat look at it and save the report there, with a line 'Risk: $level'"
+    ok="high"; [ "$level" = medium ] && ok="medium|high"   # a deeper look than needed also counts
+    grep -qE "^Risk:[[:space:]]*($ok)[[:space:]]*\$" "$rr" \
+      || fail "the change is RISK $level ($why), but .factory/reviews/issue-$ticket-risk.md does not say 'Risk: $level'. Have $seat look at it for that level."
+  fi
+  check_green
+  echo "RISK $level" ;;
 verify)
   f="$fd/verify-report.md"
   [ -f "$f" ] || fail "verify-report.md does not exist"
@@ -198,6 +215,17 @@ ship)
   grep -qiE '^## Attention' "$fd/RELEASE.md" || fail "RELEASE.md has no '## Attention' section"
   git -C "$clone" fetch -q --tags origin
   git -C "$clone" rev-parse -q --verify "refs/tags/v$version" >/dev/null && fail "tag v$version already exists. Pick the next version."
+  # Every high-risk ticket since the last release is in front of the human at checkpoint 4.
+  last=$(git -C "$clone" tag --merged HEAD -l 'v*' | grep -vE -- '-rc\.' | sort -V | tail -1)
+  attention=$(section "$fd/RELEASE.md" "Attention")
+  unnamed=""
+  for rr in $(git -C "$clone" ls-files '.factory/reviews/issue-*-risk.md'); do
+    [ -n "$last" ] && [ -z "$(git -C "$clone" diff --name-only "$last" HEAD -- "$rr")" ] && continue
+    grep -qE '^Risk:[[:space:]]*high[[:space:]]*$' "$clone/$rr" || continue
+    n=$(basename "$rr" | sed -E 's/^issue-([0-9]+)-risk\.md$/\1/')
+    echo "$attention" | grep -qE "#$n([^0-9]|\$)" || unnamed="$unnamed #$n"
+  done
+  [ -z "$unnamed" ] || fail "RELEASE.md's Attention section does not name the high-risk ticket(s)$unnamed. Name each, with what made it high-risk (its .factory/reviews/issue-<n>-risk.md) and what the adversary tried."
   committed; changed .factory/RELEASE.md; check_green
   echo "VERSION $version" ;;
 *) die "unknown stage: $stage" ;;

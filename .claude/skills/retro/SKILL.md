@@ -29,6 +29,7 @@ Group what went wrong. A class counts when it happened twice, or once at a cost 
 - Rulings that turned out wrong.
 - Work done that the next stage threw away.
 - Cost out of line with the work: a stage or ticket whose tokens or minutes stand out in the metrics summary.
+- A risk grade that was wrong. `risk.sh` decides which tickets get a second look (`.factory/reviews/issue-<n>-risk.md` holds the medium and high ones; a ticket without one was low). Trace each failure that verify, QA or a hotfix found back to the ticket that built the code, and note its grade. A low-graded ticket behind a real failure means a rule is missing. A high-graded ticket whose adversary found nothing, again and again for the same reason, means a rule is too broad. The fix is a change to the patterns in `.claude/skills/factory/scripts/risk.sh`, with a test in `tests/run.sh`.
 
 ## 3. Route each class to the highest fix that works
 

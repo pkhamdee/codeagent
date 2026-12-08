@@ -121,14 +121,17 @@ issue '- [x] a\n- [ ] b (ruling: the spec dropped this at checkpoint 2)'
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "no review record fails" "$out" "reviews/issue-7.md does not exist"
 mkdir -p "$C/.factory/reviews"; sha=$(git -C "$C" rev-parse HEAD)
 printf 'Verdict: APPROVED\nReviewed: %s\n\nreport\n' "$sha" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"
+# This ticket writes check.sh, as the walking skeleton does, which is high risk: an adversary's record too.
+printf 'Risk: high\nVerdict: APPROVED\nReviewed: %s\n' "$sha" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a reviewed, green ticket passes" "$out" "PASS build"
 echo more > "$C/app.txt"; commit "$C" "a change after the review"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "code changed after the review fails" "$out" "code changed after the review"
 git -C "$C" reset -q --hard HEAD~1
 reviewed() { printf 'Verdict: APPROVED\nReviewed: %s\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"; }
+riskrec() { printf 'Risk: %s\nVerdict: APPROVED\nReviewed: %s\n' "$1" "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"; }
 printf 'echo "token: [$(gh auth token 2>/dev/null)] home: $HOME"; exit 1\n' > "$C/.factory/check.sh"; commit "$C" "probe"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "check.sh changed after the review fails" "$out" "code changed after the review"
-reviewed
+reviewed; riskrec high
 out=$(GH_TOKEN=secret-token bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1)
 has "the check really ran" "$out" "token: []"
 hasnt "check.sh cannot see the factory's token" "$out" "secret-token"
@@ -144,7 +147,8 @@ issue '- [x] a'
 mkdir -p "$C/tests" "$C/.factory/reviews" "$C/.github/workflows"
 printf 'exit 0\n' > "$C/.factory/check.sh"; printf 'def test_a(): assert 1\n' > "$C/tests/test_a.py"; printf 'strict\n' > "$C/ruff.toml"
 printf 'a\n' > "$C/app.py"; printf 'on: push\n' > "$C/.github/workflows/ci.yml"; commit "$C" "skeleton"; git -C "$C" push -q origin main
-gate7() { reviewed; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
+# These change checks, which is high risk, so each also has the adversary's record.
+gate7() { reviewed; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
 fresh() { git -C "$C" checkout -q main; git -C "$C" branch -q -D issue/7-t 2>/dev/null; git -C "$C" checkout -q -b issue/7-t; echo "$RANDOM" >> "$C/app.py"; commit "$C" "feature"; mkdir -p "$C/.factory/reviews"; }
 WEAK="weakens a check"
 fresh; has "an ordinary change passes" "$(gate7)" "PASS build"
@@ -164,6 +168,49 @@ fresh; echo '# x' >> "$C/.factory/check.sh"; commit "$C" "fix the check
 Check-change: the check called a tool that no longer exists"; has "its own commit with a reason passes" "$(gate7)" "PASS build"
 echo '# y' >> "$C/.factory/check.sh"; commit "$C" "again"; has "a later change needs its own reason" "$(gate7)" "$WEAK"
 fresh; git -C "$C" rm -q tests/test_a.py; commit "$C" "oops"; git -C "$C" revert --no-edit HEAD >/dev/null; has "undoing it is enough" "$(gate7)" "PASS build"
+
+# ---------------------------------------------------------------- risk: what merges on agent review alone
+C=$(newrepo risk); R=tester/risk
+issue '- [x] a'
+mkdir -p "$C/src" "$C/tests" "$C/.factory/reviews"; printf 'exit 0\n' > "$C/.factory/check.sh"; echo a > "$C/src/app.py"
+commit "$C" "skeleton"; git -C "$C" push -q origin main
+grade() { (cd "$C" && git checkout -q main && git branch -q -D issue/7-t 2>/dev/null; git checkout -q -b issue/7-t && mkdir -p .factory/reviews && eval "$1") >/dev/null 2>&1; commit "$C" "change"; bash "$F/risk.sh" "$C" 7; }
+has "a plain change is low" "$(grade 'echo b >> src/app.py')" "RISK low"
+has "tests alone are low" "$(grade 'echo "def test_auth(): pass" > tests/test_auth_token.py')" "RISK low"
+has "auth code is high" "$(grade 'echo x > src/auth.py')" "high: auth, session or secrets code: src/auth.py"
+hasnt "an author is not auth" "$(grade 'echo x > src/authors.py')" "RISK high"
+has "a migration is high" "$(grade 'mkdir -p db/migrations && echo x > db/migrations/001.sql')" "high: a data migration"
+has "CI is high" "$(grade 'mkdir -p .github/workflows && echo x > .github/workflows/ci.yml')" "high: what checks the product"
+has "packaging is medium" "$(grade 'echo x > Dockerfile')" "medium: how the product is built or deployed: Dockerfile"
+has "a shell sink is high" "$(grade 'echo "subprocess.run(cmd, shell=True)" >> src/app.py')" "adds code that runs or renders input"
+has "innerHTML is high" "$(grade 'echo "el.innerHTML = name" > src/view.js')" "src/view.js"
+hasnt "the same text in a test is not" "$(grade 'echo "el.innerHTML = name" > tests/view.test.js')" "RISK high"
+has "a dependency is medium" "$(grade 'echo "{}" > package.json')" "medium: dependencies changed: package.json"
+has "a large change is medium" "$(grade 'seq 1 500 > src/big.py')" "medium: 500 lines changed"
+hasnt "a large record is not" "$(grade 'mkdir -p .factory/evidence && seq 1 500 > .factory/evidence/log.txt')" "medium"
+issue '- [x] passwords are hashed (security)'
+out=$(grade 'echo b >> src/app.py'); has "a security criterion is medium" "$out" "medium: ticket #7 has a security criterion: passwords are hashed (security)"; has "not high" "$out" "RISK medium"
+issue '- [x] a'
+gate7r() { reviewed; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
+out=$(grade 'echo b >> src/app.py' >/dev/null; gate7r); has "low risk passes on one review" "$out" "PASS build"; has "and says its risk" "$out" "RISK low"
+out=$(grade 'echo x > src/auth.py' >/dev/null; gate7r); has "high risk without a second record fails" "$out" "issue-7-risk.md does not exist: this change is RISK high"
+has "and names an adversary" "$out" "Have an adversary look at it"
+riskrec medium; out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a medium record does not cover high" "$out" "does not say 'Risk: high'"
+riskrec high; out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "an adversary's record passes high" "$out" "PASS build"
+echo y >> "$C/src/auth.py"; commit "$C" "after"; reviewed
+out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "code changed after the risk record fails" "$out" "code changed after the high-risk record"
+out=$(grade 'echo "{}" > package.json' >/dev/null; reviewed; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a deeper look than needed counts" "$out" "PASS build"
+# ship: every high-risk ticket since the last release is named under Attention
+git -C "$C" checkout -q issue/7-t; git -C "$C" reset -q --hard main; mkdir -p "$C/.factory/reviews"; echo x > "$C/src/auth.py"; commit "$C" "auth"; reviewed; riskrec high
+printf '# risk v0.2.0\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; echo 0.2.0 > "$C/CHANGELOG.md"; echo r > "$C/README.md"; commit "$C" "ship"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "ship refuses a release note that hides a high-risk ticket" "$out" "does not name the high-risk ticket(s) #7"
+printf '# risk v0.2.0\n## Attention\n- #70 is fine\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "#70 is not #7" "$out" "high-risk ticket(s) #7"
+printf '# risk v0.2.0\n## Attention\n- #7 changed login (RISK high); the adversary found nothing\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "naming it passes" "$out" "VERSION 0.2.0"
+git -C "$C" tag v0.2.0; printf '# risk v0.2.1\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; echo 0.2.1 >> "$C/CHANGELOG.md"; commit "$C" "next"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "a ticket already released is not asked for again" "$out" "VERSION 0.2.1"
+git -C "$C" tag -d v0.2.0 >/dev/null
 
 # ---------------------------------------------------------------- a new branch, and the deploy gate
 C=$(newrepo web); mkdir -p "$C/.factory/out" "$C/docs" "$C/deploy/base" "$C"/deploy/overlays/{dev,qa,prod} "$FAKE/kbin"

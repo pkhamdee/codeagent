@@ -81,16 +81,42 @@ Reviewed: <the sha the reviewer saw: git rev-parse HEAD at that moment>
 
 Three fix rounds at most. If findings are still open after the third, rule on each: fix the load-bearing ones the smallest way, park the rest with a ruling in the decision log.
 
-## 5. Close the ticket
+## 5. A second look for a risky change
 
-Only after a clean review, or a ruling on every open finding:
+Your branch merges on the reviewer's word alone unless the change is risky. Grade it once the review is clean, from the factory root:
+
+```bash
+bash .claude/skills/factory/scripts/risk.sh <clone> <n> [base] > /tmp/risk-<n>.txt
+```
+
+The first line is `RISK low`, `RISK medium` or `RISK high`; the rest are the reasons. The gate grades it again with the same script, so a level you disagree with is not yours to lower. Log a ruling with your reason, and the retro takes it from there.
+
+- **low:** nothing more. Go to 6.
+- **medium:** start a second fresh `reviewer` with four paths: the ticket, the spec, the review package, and `/tmp/risk-<n>.txt`. It reviews the whole diff, looking hardest at the reasons. Treat its findings as in section 4.
+- **high:** make a working copy for an adversary, `git -C <product> worktree add /tmp/adversary-<n> HEAD`, and start the `adversary` seat with that path, the ticket as the intent, and `/tmp/risk-<n>.txt` as its angle of attack: break what made this change risky. Give it, word for word, every test that was refused earlier. Each break it proves is an Important finding. Fix it test-first, get the fix reviewed (section 4), then send the adversary at the new code. Afterwards `git -C <product> worktree remove --force /tmp/adversary-<n>`.
+
+Save the last report to `.factory/reviews/issue-<n>-risk.md`, with these lines at its top:
+
+```
+Risk: <the level risk.sh printed>
+Verdict: APPROVED
+Reviewed: <the sha it saw>
+```
+
+`APPROVED` means the second reviewer approved, or the adversary proved no break. `RULED` means you ruled on each finding left open after three rounds, listed in the file. As in section 4, a code change after that sha needs another look.
+
+When a medium change becomes high after a fix, the gate wants the adversary. Grade again after your last fix.
+
+## 6. Close the ticket
+
+Only after a clean review, or a ruling on every open finding, and the second look when section 5 asks for one:
 
 1. Run `bash .factory/check.sh` one last time. Read the output. It must exit 0.
 2. Tick the criteria in the issue body: write the body with each met criterion as `- [x]`, and end any that is not met with `(ruling: <why it stands unmet>)`, then `gh issue edit <n> -R <repo> --body-file <file>`.
 3. Log the ticket: commit range, review outcome, evidence path, `#<n>`.
 4. Write the pull request description to `.factory/out/pr-body.md` (ignored by git): what changed for the user, how it was proved (the evidence path and the check), the review outcome, and any ruling the human should see. The conductor puts `Closes #<n>` above it.
 5. Commit everything on the branch. `git -C <product> status --porcelain` must print nothing.
-6. Run the gate yourself: `bash .claude/skills/factory/scripts/gate.sh build <clone> <branch> <n> [base]` from the factory root (give the base when it is not `main`). It must print `PASS build`.
+6. Run the gate yourself: `bash .claude/skills/factory/scripts/gate.sh build <clone> <branch> <n> [base]` from the factory root (give the base when it is not `main`). It must print `PASS build` and the risk level. Name a high-risk change in the pull request description, with the reasons and what the adversary tried.
 
 If you cannot finish, leave unmet criteria unticked. Commit work that is green, log exactly what blocks you and what you tried, and add the same as a comment on the issue (`gh issue comment <n> -R <repo> --body-file <file>`). The next attempt continues on this branch and starts from your log.
 
