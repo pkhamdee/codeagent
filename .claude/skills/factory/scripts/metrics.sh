@@ -11,6 +11,8 @@
 # metrics.sh <clone> summary         runs, outcomes, tokens, and minutes per stage, the costliest
 #                                    keys, and lead time from the first run to the last.
 # metrics.sh <clone> line            the same in one line, for /factory status.
+# metrics.sh <clone> row <file>      append this product's totals to <file> (learnings/runs.tsv), one
+#                                    row per finished run of the line, so retros can compare products.
 #
 # Rows go to <clone>/.factory/out/metrics.tsv (local, never committed, like the ledger):
 # ended(UTC)  key  outcome  minutes  tokens  tool_uses  started(epoch)  ended(epoch)
@@ -72,5 +74,18 @@ case "$cmd" in
                for (j = 1; j <= 3 && j <= m; j++) { best = ""; for (k in keytok) if (best == "" || keytok[k] > keytok[best]) best = k
                  printf " %s %s%s", best, tok(keytok[best]), (j < 3 && j < m ? "," : ""); delete keytok[best] }
                printf "\n" } }' "$f" ;;
-  *) die "usage: metrics.sh <clone> start <key> | end <key> <outcome> [tokens] [tool_uses] | summary | line" ;;
+  row)   out=${3:?usage: metrics.sh <clone> row <file>}
+         [ -s "$f" ] || die "no runs recorded for $(basename "$clone"): nothing to append"
+         [ -s "$out" ] || printf 'date\tproduct\tfactory\truns\tpassed\tfailed\ttimed_out\tunrecorded\ttokens\trun_hours\tlead_hours\tverify_cycles\n' > "$out"
+         vc=$(ledger "$clone" get verify_cycles || true)
+         awk -F'\t' -v d="$(date -u +%Y-%m-%d)" -v p="$(basename "$clone")" -v vc="${vc:-0}" \
+             -v fr="$(git -C "$FACTORY_ROOT" rev-parse --short HEAD 2>/dev/null || echo -)" '
+           NR == 1 { next }
+           { n++; out[$3]++; if ($4 != "-") m += $4; if ($5 != "-") t += $5
+             if ($7 != "-" && (first == "" || $7 < first)) first = $7; if ($8 > last) last = $8 }
+           END { printf "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%.1f\t%s\t%d\n", d, p, fr, n, out["pass"], out["fail"],
+                   out["timeout"], out["unrecorded"], t, m / 60, (first != "" ? sprintf("%.1f", (last - first) / 3600) : "-"), vc }' \
+           "$f" >> "$out"
+         echo "appended $(basename "$clone") to $out" ;;
+  *) die "usage: metrics.sh <clone> start <key> | end <key> <outcome> [tokens] [tool_uses] | summary | line | row <file>" ;;
 esac

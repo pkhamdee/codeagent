@@ -138,10 +138,11 @@ python3 tests/guard_test.py  # the guard's allow and deny cases
 CI runs both on every pull request, on macOS and on Linux (`.github/workflows/ci.yml`).
 
 ```bash
-python3 tests/eval/run.py 3  # a real stage-runner builds one small fixed ticket, three times
+python3 tests/eval/run.py 3                 # a real stage-runner builds each case's ticket, three times
+python3 tests/eval/run.py 3 --case envlist  # one case
 ```
 
-The eval answers what those tests cannot: does a changed skill, seat, or model still build well? It runs against a fake GitHub, grades with the build gate and with tests the agent never sees, and adds the pass rate, time, and cost to `tests/eval/results.tsv`. It starts Claude, so it costs money and CI does not run it.
+The eval answers what those tests cannot: does a changed skill, seat, or model still build well? Each case in `tests/eval/cases/` is a small ticket on a throwaway product. A case is added when a retro finds a mistake class a build should have caught: `envlist` comes from the system-variables run. The eval runs against a fake GitHub, grades with the build gate and with tests the agent never sees, and adds each case's pass rate, time, and cost to `tests/eval/results.tsv`. It starts Claude, so it costs money and CI does not run it.
 
 ## Adding and changing skills
 
