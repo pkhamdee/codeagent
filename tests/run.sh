@@ -376,6 +376,13 @@ has "the status line is one line" "$(bash "$M" "$C" line | wc -l | tr -d ' ')" 1
 has "and gives the totals" "$(bash "$M" "$C" line)" "4 runs (1 failed, 1 timed out), 470k tokens"
 bash "$M" "$C" start verify; bash "$M" "$C" start verify
 has "a run never ended is kept, not lost" "$(bash "$M" "$C" summary)" "Started and never recorded: 2."
+ledger "$C" set verify_cycles 2; T="$FAKE/runs.tsv"
+has "row appends the product's totals" "$(bash "$M" "$C" row "$T")" "appended metrics"
+bash "$M" "$C" row "$T" >/dev/null
+is  "with one header, and a row per call" "$(grep -c . "$T")" 3
+is  "the header names the columns" "$(head -1 "$T" | cut -f1-4)" "$(printf 'date\tproduct\tfactory\truns')"
+is  "the row has the counts" "$(sed -n 2p "$T" | cut -f2,4-9,12)" "$(printf 'metrics\t5\t2\t1\t1\t1\t470000\t2')"
+out=$(bash "$M" "$(newrepo norows)" row "$T" 2>&1); is "a product with no runs appends nothing" "$?" 1
 hasnt "metrics are never committed" "$(git -C "$C" status --porcelain)" "metrics"
 bash "$F/attempt.sh" "$C" clear frame "try again"; has "clear resets it" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 1 of 3"
 gatefail; bash "$F/attempt.sh" "$C" frame >/dev/null; echo '# x' > "$C/.factory/brief.md"; gatefail

@@ -181,7 +181,7 @@ Then wait (section 2). On:
 
 ## 12. Retro and the summary
 
-First `bash $F/metrics.sh <clone> summary > <clone>/.factory/out/metrics-summary.txt`: the retro reads it, and a runner may not run `metrics.sh`. Then the runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory root, which the human commits). Then close the spec issue with a comment naming the release, set `ledger stage released`, and give the human:
+First `bash $F/metrics.sh <clone> summary > <clone>/.factory/out/metrics-summary.txt` and `bash $F/metrics.sh <clone> row learnings/runs.tsv`: the retro reads both, and a runner may not run `metrics.sh`. The human commits `learnings/runs.tsv` with the learnings. Then the runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory root, which the human commits). Then close the spec issue with a comment naming the release, set `ledger stage released`, and give the human:
 
 ```
 <title> v<X.Y.Z> is live: <url_prod>

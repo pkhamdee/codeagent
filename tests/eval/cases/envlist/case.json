@@ -1,0 +1,2 @@
+{"title": "Masked values and a variables file",
+ "why": "learnings/system-variables.md proposal 2: a second source that must work when the first is turned off (#18 there), and a mask a literal match misses (#19). Both were raised in review as Minor and came back from verification."}
