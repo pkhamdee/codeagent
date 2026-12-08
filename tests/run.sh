@@ -303,6 +303,33 @@ has "one failure is retried, however often the gate ran" "$(bash "$F/attempt.sh"
 gatefail; out=$(bash "$F/attempt.sh" "$C" frame); is "the same failure again stops the stage" "$?" 3
 has "and says so" "$out" "EXHAUSTED frame: the last two attempts failed the gate the same way"
 out=$(bash "$F/attempt.sh" "$C" frame); is "and it stays stopped" "$?" 3
+
+# ---------------------------------------------------------------- metrics
+C=$(newrepo metrics); M="$F/metrics.sh"
+has "no runs yet says so" "$(bash "$M" "$C" summary)" "no runs recorded"
+bash "$F/attempt.sh" "$C" frame >/dev/null
+has "attempt.sh starts the clock" "$(ledger "$C" get metrics.start.frame)" "$(date +%s | cut -c1-6)"
+has "a started run is reported before it ends" "$(bash "$M" "$C" summary)" "1 started, none ended"
+ledger "$C" set metrics.start.frame $(( $(date +%s) - 600 ))
+has "end measures the minutes itself" "$(bash "$M" "$C" end frame pass 120,000 40)" "recorded frame pass: 10.0 min, 120000 tokens"
+is  "and clears the clock" "$(ledger "$C" get metrics.start.frame)" ""
+bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 fail 300000 90 >/dev/null
+bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 timeout >/dev/null
+out=$(bash "$M" "$C" end build:3 pass 50000 2>&1); has "an end with no start still records, without minutes" "$out" "no start noted for build:3"
+out=$(bash "$M" "$C" end spec maybe 2>&1); is "an unknown outcome is refused" "$?" 1
+out=$(bash "$M" "$C" end spec pass lots 2>&1); is "a token count that is not a number is refused" "$?" 1
+is  "refused ends write nothing" "$(grep -c spec "$C/.factory/out/metrics.tsv")" 0
+out=$(bash "$M" "$C" summary)
+has "summary counts outcomes" "$out" "Runs: 4 (2 passed, 1 failed, 1 timed out)."
+has "summary names runs with no token count" "$out" "Without a token count: 1."
+has "summary totals tokens" "$out" "Tokens: 470k."
+has "tickets roll up under build" "$out" "build          3       1      350k"
+has "summary names the costliest key" "$out" "Costliest by tokens: build:3 350k, frame 120k"
+has "the status line is one line" "$(bash "$M" "$C" line | wc -l | tr -d ' ')" 1
+has "and gives the totals" "$(bash "$M" "$C" line)" "4 runs (1 failed, 1 timed out), 470k tokens"
+bash "$M" "$C" start verify; bash "$M" "$C" start verify
+has "a run never ended is kept, not lost" "$(bash "$M" "$C" summary)" "Started and never recorded: 2."
+hasnt "metrics are never committed" "$(git -C "$C" status --porcelain)" "metrics"
 bash "$F/attempt.sh" "$C" clear frame "try again"; has "clear resets it" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 1 of 3"
 gatefail; bash "$F/attempt.sh" "$C" frame >/dev/null; echo '# x' > "$C/.factory/brief.md"; gatefail
 has "a different failure is progress" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 3 of 3"
