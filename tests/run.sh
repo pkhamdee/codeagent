@@ -212,6 +212,34 @@ git -C "$C" tag v0.2.0; printf '# risk v0.2.1\n## Attention\nNo flags\n' > "$C/.
 out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "a ticket already released is not asked for again" "$out" "VERSION 0.2.1"
 git -C "$C" tag -d v0.2.0 >/dev/null
 
+# ---------------------------------------------------------------- verify: the walkthrough the human watches
+C=$(newrepo verify); R=tester/verify
+printf '# B\n## Done means\n- [ ] the page shows the forecast\n- [ ] a bad place gives the Error page\n## Assumptions\n' > "$C/.factory/brief.md"
+printf 'exit 0\n' > "$C/.factory/check.sh"; commit "$C" "brief"; git -C "$C" push -q origin main
+bash "$F/branch.sh" "$C" factory/verify-1 >/dev/null; V="$C/.factory/evidence/verify"; mkdir -p "$V"
+vgate() { bash "$F/gate.sh" verify "$C" factory/verify-1 2>&1; }
+printf '# Verification report\n\nVerdict: VERIFIED\n' > "$C/.factory/verify-report.md"; commit "$C" "report"
+has "VERIFIED needs a walkthrough" "$(vgate)" "walkthrough.md does not exist"
+printf '# Walkthrough\nRecording: walkthrough.webm\n### 1. the page shows the forecast\n' > "$V/walkthrough.md"; commit "$C" "walk"
+has "one section per done predicate" "$(vgate)" "has 1 '### ' section(s) for the brief's 2 done predicate(s)"
+printf '### 2. a bad place gives the Error page\n' >> "$V/walkthrough.md"; commit "$C" "walk"
+has "the recording it names must be committed" "$(vgate)" "walkthrough.webm is not committed"
+head -c 2048 /dev/urandom > "$V/walkthrough.webm"; commit "$C" "video"
+has "a walkthrough with its recording passes" "$(vgate)" "VERDICT VERIFIED"
+sed -i.bak 's/^Recording:.*/Recording: none/' "$V/walkthrough.md"; rm -f "$V/walkthrough.md.bak"; commit "$C" "no video"
+has "no recording needs a reason" "$(vgate)" "without saying why"
+sed -i.bak 's/^Recording:.*/Recording: none (a command line tool: the transcripts are inline)/' "$V/walkthrough.md"; rm -f "$V/walkthrough.md.bak"; commit "$C" "cli"
+has "a reason is enough" "$(vgate)" "VERDICT VERIFIED"
+sed -i.bak '/^Recording:/d' "$V/walkthrough.md"; rm -f "$V/walkthrough.md.bak"; commit "$C" "none"
+has "the Recording line is required" "$(vgate)" "needs a line 'Recording:"
+git -C "$C" checkout -q main; git -C "$C" merge -q --ff-only factory/verify-1; git -C "$C" push -q origin main
+bash "$F/branch.sh" "$C" factory/verify-2 >/dev/null
+printf '# Verification report\n\nVerdict: VERIFIED\ncycle 2\n' > "$C/.factory/verify-report.md"; commit "$C" "report 2"
+has "an earlier cycle's walkthrough does not count" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "walkthrough.md was not written on this branch"
+printf '# Verification report\n\nVerdict: NOT VERIFIED\n' > "$C/.factory/verify-report.md"; commit "$C" "not verified"
+db "d['issues'].append({'repo':'$R','number':9,'state':'OPEN','title':'fix','labels':[{'name':'factory:ticket'}],'body':''})"
+hasnt "NOT VERIFIED needs no walkthrough" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "walkthrough"
+
 # ---------------------------------------------------------------- a new branch, and the deploy gate
 C=$(newrepo web); mkdir -p "$C/.factory/out" "$C/docs" "$C/deploy/base" "$C"/deploy/overlays/{dev,qa,prod} "$FAKE/kbin"
 echo old > "$C/.factory/out/pr-body.md"; bash "$F/branch.sh" "$C" issue/1-a >/dev/null

@@ -93,6 +93,24 @@ record() {
   after=$(git -C "$clone" diff --name-only "$rsha" HEAD | grep -vE '^\.factory/(reviews/|evidence/|decisions\.tsv$)' | head -5)
   [ -z "$after" ] || fail "code changed after $name ($rsha): $(echo $after). Get the change reviewed, then record the new sha."
 }
+# walkthrough: what the human watches at checkpoint 4. One section per done predicate, written on
+# this branch, and the recording it names (or why there is none), committed and small enough for git.
+walkthrough() {
+  local w=.factory/evidence/verify/walkthrough.md want have rec max=25
+  [ -f "$clone/$w" ] || fail "$w does not exist: walk each done predicate on dev and record it there (verify-product, section 6)"
+  changed "$w"
+  want=$(section "$fd/brief.md" "Done means" | grep -cE '^- \[[ xX]\]')
+  have=$(grep -cE '^### ' "$clone/$w")
+  [ "$have" -ge "$want" ] || fail "$w has $have '### ' section(s) for the brief's $want done predicate(s): one per predicate"
+  rec=$(sed -nE 's/^Recording:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p' "$clone/$w" | head -1)
+  case "$rec" in
+    "") fail "$w needs a line 'Recording: <file beside it>', or 'Recording: none (<why>)' for a product with nothing to watch" ;;
+    none*) echo "$rec" | grep -qE '^none \(.{10,}\)$' || fail "$w says 'Recording: none' without saying why: 'Recording: none (<why>)'" ;;
+    *) local f=".factory/evidence/verify/$rec"
+       [ -n "$(git -C "$clone" ls-files -- "$f")" ] || fail "the recording $f is not committed"
+       [ "$(wc -c < "$clone/$f")" -le $((max * 1024 * 1024)) ] || fail "the recording $f is over $max MB: record the done predicates only, at a smaller size" ;;
+  esac
+}
 tickets_json() {
   gh issue list -R "$repo" --label factory:ticket --state all --limit 1000 \
     --json number,title,state,body,labels,blockedBy,parent
@@ -179,6 +197,7 @@ verify)
   open=$(tickets_json | jq '[.[] | select(.state == "OPEN")] | length')
   if [ "$verdict" = VERIFIED ]; then
     [ "$open" = 0 ] || fail "verdict is VERIFIED but $open factory:ticket issue(s) are open"
+    walkthrough
     check_green
   else
     [ "$open" != 0 ] || fail "verdict is $verdict but no ticket was filed. File one ready-for-agent factory:ticket issue per failure"
