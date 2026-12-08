@@ -18,7 +18,7 @@ Paths. `F=.claude/skills/factory/scripts`, `P=.claude/skills/platform/scripts`, 
 
 ## 0. Start or resume
 
-- **`/factory status`**: for each clone under the work dir (skip `_fleet`), print slug, repo, `ledger stage`, `ledger checkpoint.pending` if set, open ticket count, and the last Deployment per environment. Stop.
+- **`/factory status`**: for each clone under the work dir (skip `_fleet`), print slug, repo, `ledger stage`, `ledger checkpoint.pending` if set, open ticket count, the last Deployment per environment, and `bash $F/metrics.sh <clone> line`. Stop.
 - **A slug whose clone exists**: resume. Read the ledger (`ledger <clone> show`). If `checkpoint.pending` is set, go to "Waiting on a checkpoint" below. Otherwise continue at `stage`, checking GitHub first: a merged PR or a closed issue means that step is done.
 - **`/factory release <slug> [version]`** or **`/factory hotfix <slug> <X.Y.Z> "<fix>"`**: `references/modes.md`. Both need the product's clone and a finished earlier run (`ledger stage released`, or no stage in progress).
 - **Idea text or an idea file**: if text, write `ideas/inbox/<slug>.md` in the format of `ideas/TEMPLATE.md` (title from the text; `repo:` only if the human named one). Then `bash $F/provision.sh <idea.md>`. It checks Docker, and prints the clone and the mode: `new` (repo created here) or `feature` (an existing repo, so its code is researched first). Move the idea file to `ideas/accepted/`. `ledger <clone> set stage frame`.
@@ -53,6 +53,7 @@ For a stage with skill `<skill>`, branch `<branch>`, gate `<stage>`:
 
    On attempt 2 or later add: "This is a retry. Invoke the `diagnose` skill before another fix."
 3. If the timer's notification arrives before the runner's (`TIMEOUT`), stop the runner (TaskStop) and treat it as a failed gate: "the run exceeded the stage timeout". Otherwise stop the timer. When the runner hands back, run the gate yourself: `bash $F/gate.sh <stage> <clone> <branch> [ticket#]`. Its output decides, not the hand-back. When a hand-back names a fact a later stage or ticket needs (a control the deploy stage owns, a reviewer's note for another ticket, a verified environment fact), record it: `ledger <clone> set carry.<stage or ticket#>.<key> "<the fact>"` (`carry.all.<key>` for every later run). `carry` puts it in every matching prompt from then on. Carry a refusal as "refused, not run", never as a way around it.
+   Once the gate and the land have decided, record the run: `bash $F/metrics.sh <clone> end <key> pass|fail|timeout <tokens> <tool_uses>`. `pass` means it landed or its checkpoint PR opened. The two numbers are the `subagent_tokens` and `tool_uses` in the Agent tool's result for this runner. Give `-` when there are none (a timeout). `attempt.sh` started the clock, so the script measures the minutes itself.
 4. Gate passed: write the PR body to a temp file and land it. A normal stage: `bash $F/land.sh <clone> <branch> "<title>" <body-file>` merges once CI is green. A checkpoint stage: add `--checkpoint` (section 2). A red CI check fails the land: treat its output as a failed gate.
 5. Gate or land failed: go back to step 1 with the failure as Previous gate failure. `attempt.sh` decides whether another attempt is allowed.
 6. `EXHAUSTED`: stop the line. Tell the human the stage, the last failure, and the branch, and release the lock. A build ticket is the exception (see 7). The human continues with `/factory <slug>` after `bash $F/attempt.sh <clone> unblock`. A `/revise` at a checkpoint is the human asking for more work, not a failure: `bash $F/attempt.sh <clone> clear <key> "<their notes>"` before rerunning the stage. Never clear a count on your own judgment.
@@ -180,13 +181,14 @@ Then wait (section 2). On:
 
 ## 12. Retro and the summary
 
-Runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory root, which the human commits). Then close the spec issue with a comment naming the release, set `ledger stage released`, and give the human:
+First `bash $F/metrics.sh <clone> summary > <clone>/.factory/out/metrics-summary.txt`: the retro reads it, and a runner may not run `metrics.sh`. Then the runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory root, which the human commits). Then close the spec issue with a comment naming the release, set `ledger stage released`, and give the human:
 
 ```
 <title> v<X.Y.Z> is live: <url_prod>
 - Repo: https://github.com/<repo>  (release, issues, PRs)
 - Checkpoints: brief ✓  spec ✓  security ✓ (critical: N, accepted risks: N)  production ✓  (revisions: N)
 - Tickets: N built, N given up   Verify cycles: N   QA candidates: N   Gate failures: N
+- Cost: <the output of `bash $F/metrics.sh <clone> line`>
 - QA: vX.Y.Z-rc.N passed   Prod: vX.Y.Z smoke passed
 - Read first: the release's Attention section, then learnings/<slug>.md
 ```
@@ -198,6 +200,7 @@ Runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory r
 ## Rules for the conductor
 
 - One conductor session per product (the lock), and one stage runner at a time. Seats are started by runners, except the security architect, which you start.
+- Every agent you start gets a row in `metrics.sh`, so the retro can see what each stage cost. Where `attempt.sh` does not run first (the research and retro runners, the security architect), call `bash $F/metrics.sh <clone> start <key>` before starting it, and `end` when it hands back. The key is its stage name. A seat a runner starts counts in that runner's tokens.
 - You never edit product code, never merge a checkpoint pull request, never push or merge except through `land.sh`, `forward-port.sh`, `release.sh`, `onboard.sh`, and `promote.sh`, and never run `kubectl apply`, `flux` writes, or `docker` yourself.
 - The human's words at a checkpoint outrank the idea, the brief, and the spec. Record them verbatim and pass them on verbatim; `carry` does the passing.
 - Keep your own context small: hand-backs are short by contract. Read files only to write a checkpoint PR body.

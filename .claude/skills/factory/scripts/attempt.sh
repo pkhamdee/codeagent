@@ -11,7 +11,8 @@
 # attempt.sh <clone> unblock        forget every count (the human says carry on)
 #
 # The caps are factory.toml max_attempts (per stage or ticket) and max_runs (per product). They are
-# counted here, in code, so a long run cannot lose track of them.
+# counted here, in code, so a long run cannot lose track of them. A counted attempt also starts its
+# clock in metrics.sh.
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 clone=${1:?usage: attempt.sh <clone> <key> | clear <key> <words> | unblock}; key=${2:?usage}
@@ -37,4 +38,5 @@ if [ -n "$now" ] && [ "$now" = "$(ledger "$clone" get "attempts.$key.failed")" ]
 fi
 ledger "$clone" set "attempts.$key.failed" "$now"; rm -f "$f"
 ledger "$clone" set "attempts.$key" $((n + 1)); ledger "$clone" set runs $((r + 1))
+bash "$(dirname "$0")/metrics.sh" "$clone" start "$key"   # the conductor records the end (metrics.sh end)
 echo "ATTEMPT $((n + 1)) of $max (run $((r + 1)) of $maxruns)"
