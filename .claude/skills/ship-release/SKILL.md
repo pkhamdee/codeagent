@@ -67,6 +67,7 @@ The verify report's verdict and commit. Predicate counts. Path to the evidence.
 What deserves the human's scrutiny, most important first:
 - every assumption marked as a one-way door or `needs human eyes`
 - every parked review finding and every ruling that overrode a reviewer
+- every high-risk ticket since the last release: each `.factory/reviews/issue-<n>-risk.md` with `Risk: high` added or changed since the last `vX.Y.Z` tag. Name it as `#<n>`, with what made it high-risk and what the adversary tried. These merged on agent review alone, so this is where the human sees them. The gate refuses a note that leaves one out
 - anything INCONCLUSIVE, and any ticket the line gave up on
 - decisions with weak evidence
 "No flags" is a valid entry. An empty section is not.
