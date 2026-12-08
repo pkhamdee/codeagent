@@ -71,7 +71,7 @@ Never edit the product yourself to get a gate through, and never weaken a gate. 
 | tickets | `slice-tickets` | `factory/tickets` | open spec issue; every issue in `.factory/out/tickets.txt` exists and is labelled, parented, with criteria and earlier-only blockers | `tickets: <N> issues under #<spec>` |
 | build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no change to the product or its checks after that sha; when `risk.sh` grades the change medium or high, a second record (`.factory/reviews/issue-<n>-risk.md`, `Risk:` at least that level) from a second reviewer or, for high, an adversary, under the same rule; committed, no check weakened without its own explained commit (every stage that runs check.sh), check.sh green | the issue title; body starts `Closes #<n>` |
 | deploy | `deploy-pipeline` | `factory/deploy` | Dockerfile, deploy/base, overlays dev/qa/prod with the right namespace, `image: <slug>` untagged and `imagePullPolicy: IfNotPresent`, smoke.sh, runbook with Rollback; check.sh green | `deploy: image, manifests, smoke test` |
-| verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets | `verify: <verdict> (cycle <c>)` |
+| verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets, and a fresh `.factory/evidence/verify/walkthrough.md` with a section per done predicate and its committed recording (or `Recording: none (<why>)`) | `verify: <verdict> (cycle <c>)` |
 | ship | `ship-release` | `factory/ship` | RELEASE.md names a new version and has Attention, which names every high-risk ticket since the last release; CHANGELOG entry; check.sh green | `ship: v<X.Y.Z>` |
 | retro | `retro` | none (main) | none | — |
 
@@ -165,6 +165,7 @@ Open the production pull request in the fleet repo: `bash $P/promote.sh <clone> 
 - the release note's Attention section (`.factory/RELEASE.md`), in full;
 - **what QA settled since ship ran**: compare each Attention item with the QA result and the ledger, and say which are now proven;
 - QA: the candidate, its URL (`url_qa`), its smoke result;
+- **see it work**: the walkthrough from the last VERIFIED cycle, at the candidate's tag: `https://github.com/<repo>/blob/vX.Y.Z-rc.N/.factory/evidence/verify/walkthrough.md` (one section per done predicate, screenshots inline), and the recording its `Recording:` line names, as `https://github.com/<repo>/blob/vX.Y.Z-rc.N/.factory/evidence/verify/<file>?raw=true`, which plays in the browser;
 - what prod runs now (`kubectl -n flux-system get kustomization <slug>-prod -o jsonpath='{.status.lastAppliedRevision}'`; empty means nothing. GitHub's Deployments list every cluster's). If prod has never run this product, say plainly: **there is no rollback target**; a failed prod smoke test leaves this release serving until a fix-forward;
 - the answer lines, with: "**Approve:** merge. Flux deploys it at once; the factory then tags `vX.Y.Z`, publishes the GitHub Release, and smoke-tests prod." and "**Reject:** comment `/reject <your notes>`, then close. Your notes become ticket issues."
 
