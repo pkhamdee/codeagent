@@ -69,10 +69,10 @@ Never edit the product yourself to get a gate through, and never weaken a gate. 
 | spec | `write-spec` | `factory/spec` | spec.md sections; spec-review.md; GLOSSARY.md; committed | `⏸ Checkpoint 2: spec` |
 | security | seat `security-architect` | `factory/security` | security-review.md sections and `Verdict:` line; committed | `⏸ Checkpoint 3: security review` |
 | tickets | `slice-tickets` | `factory/tickets` | open spec issue; every issue in `.factory/out/tickets.txt` exists and is labelled, parented, with criteria and earlier-only blockers | `tickets: <N> issues under #<spec>` |
-| build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no change to the product or its checks after that sha; when `risk.sh` grades the change medium or high, a second record (`.factory/reviews/issue-<n>-risk.md`, `Risk:` at least that level) from a second reviewer or, for high, an adversary, under the same rule; committed, no check weakened without its own explained commit (every stage that runs check.sh), check.sh green | the issue title; body starts `Closes #<n>` |
+| build | `build-ticket` | `issue/<n>-<slug>` | issue open, commits ahead, criteria ticked or ruled, no security scan finding in what the branch adds (`sast.sh diff`), a review record (`.factory/reviews/issue-<n>.md`, `Verdict:` and `Reviewed: <sha>`) with no change to the product or its checks after that sha; when `risk.sh` grades the change medium or high, a second record (`.factory/reviews/issue-<n>-risk.md`, `Risk:` at least that level) from a second reviewer or, for high, an adversary, under the same rule; committed, no check weakened without its own explained commit (every stage that runs check.sh), check.sh green | the issue title; body starts `Closes #<n>` |
 | deploy | `deploy-pipeline` | `factory/deploy` | Dockerfile, deploy/base, overlays dev/qa/prod with the right namespace, `image: <slug>` untagged and `imagePullPolicy: IfNotPresent`, smoke.sh, runbook with Rollback; check.sh green | `deploy: image, manifests, smoke test` |
 | verify | `verify-product` | `factory/verify-<cycle>` | fresh report with a `Verdict:`; VERIFIED needs no open tickets, and a fresh `.factory/evidence/verify/walkthrough.md` with a section per done predicate and its committed recording (or `Recording: none (<why>)`) | `verify: <verdict> (cycle <c>)` |
-| ship | `ship-release` | `factory/ship` | RELEASE.md names a new version and has Attention, which names every high-risk ticket since the last release; CHANGELOG entry; check.sh green | `ship: v<X.Y.Z>` |
+| ship | `ship-release` | `factory/ship` | RELEASE.md names a new version and has Attention, which names every high-risk ticket since the last release and every security scan finding in the whole repo (`sast.sh all`); CHANGELOG entry; check.sh green | `ship: v<X.Y.Z>` |
 | retro | `retro` | none (main) | none | — |
 
 ## 2. Checkpoints are pull requests
@@ -104,9 +104,9 @@ If the session ended while waiting, `/factory <slug>` resumes here: run `checkpo
 
 ## 3. Frame, and checkpoint 1 (brief)
 
-- Feature mode: first a stage-runner with `research-codebase` on `factory/frame`. It writes `.factory/research.md` and commits. Then the frame runner on the same branch.
+- Feature mode: first scan the existing code, which no gate has seen: `bash $F/sast.sh <clone> all > <clone>/.factory/out/sast-baseline.txt` (exit 1 means findings, which is expected; exit 2 means it could not run: put its reason in that file and say so in the PR body). Then a stage-runner with `research-codebase` on `factory/frame`. It writes `.factory/research.md` and commits. Then the frame runner on the same branch.
 - Frame runner with `frame-idea`, gate `frame`, then `land.sh ... --checkpoint`.
-- PR body: the Why; the First release list; every Done predicate; each assumption marked `needs human eyes` or one-way door; in feature mode the research's risks. Point to `.factory/brief.md` in the PR's Files tab for the full text.
+- PR body: the Why; the First release list; every Done predicate; each assumption marked `needs human eyes` or one-way door; in feature mode the research's risks, and the count of the security scan's findings in the existing code. Point to `.factory/brief.md` in the PR's Files tab for the full text.
 - STOPPED: tell the human the line stopped at the brief; `ledger set stage stopped`.
 
 ## 4. Spec, and checkpoint 2

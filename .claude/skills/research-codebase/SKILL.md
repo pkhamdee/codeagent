@@ -29,6 +29,9 @@ What can be copied or extended, with paths.
 ## Risks
 What could break: shared state, data migrations, public interfaces, timezones, concurrency,
 security boundaries, the deployment (manifests, smoke test). Each with evidence.
+Then the security scan of the existing code: the conductor saves it in `.factory/out/sast-baseline.txt`
+before you start. List every finding in the files the idea touches, and count the rest. Code nobody
+has changed in a while is where nobody looked: a finding there is part of the risk of building on it.
 
 ## Tests that will need updating
 ## Open questions

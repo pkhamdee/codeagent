@@ -51,6 +51,8 @@ Tests passing is a proxy. Drive the behavior this ticket delivers through the re
 
 ## 4. Get reviewed
 
+First run the security scan on what your branch adds, from the factory root: `bash .claude/skills/factory/scripts/sast.sh <clone> diff [base]`. It prints `SAST 0` when clean. Fix every `FINDING` test-first before the review, because the gate refuses the branch while one is left, and a fix after the review needs another round. A `nosemgrep` comment or a `.semgrepignore` does not count: the scan ignores both. When a finding is wrong, change the code so it is plainly safe (a constant instead of a variable, a parameterized call), and log the ruling. The scanner is not the review: the reviewer still looks for what no pattern can see, such as who may do what.
+
 Write the review package to a temp file, so the diff never enters your context:
 
 ```bash

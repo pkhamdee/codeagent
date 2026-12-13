@@ -224,6 +224,42 @@ git -C "$C" tag v0.2.0; printf '# risk v0.2.1\n## Attention\nNo flags\n' > "$C/.
 out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "a ticket already released is not asked for again" "$out" "VERSION 0.2.1"
 git -C "$C" tag -d v0.2.0 >/dev/null
 
+# ---------------------------------------------------------------- the security scan (sast.sh, against tests/fakegh/docker)
+SA="$F/sast.sh"
+finding() { # finding <severity> <rule> <path> <line>: the fake scanner reports one finding
+  printf '{"results": [{"check_id": "rules.%s", "path": "%s", "start": {"line": %s}, "extra": {"severity": "%s", "message": "bad  thing"}}], "errors": []}' "$2" "$3" "$4" "$1" > "$FAKE/sast.json"; }
+clean() { rm -f "$FAKE/sast.json" "$FAKE/sast.rc"; }
+git -C "$C" checkout -q issue/7-t; git -C "$C" reset -q --hard main; mkdir -p "$C/.factory/reviews"
+echo z >> "$C/src/app.py"; printf 'src/\n' > "$C/.semgrepignore"; commit "$C" "change"
+clean; : > "$FAKE/docker.log"
+out=$(bash "$SA" "$C" diff); is "a clean scan passes" "$?:$out" "0:SAST 0"
+log=$(cat "$FAKE/docker.log")
+has "diff mode scans from where the branch left main" "$log" "--baseline-commit $(git -C "$C" merge-base origin/main HEAD)"
+has "nosemgrep comments do not count" "$log" "--disable-nosem"
+has "nothing is sent home" "$log" "--metrics=off"
+has "the pipeline's records are not scanned" "$log" "--exclude .factory"
+has "the image is the pinned one" "$log" "$(cfg sast_image x)"
+hasnt "the product's .semgrepignore does not count" "$log" "SEMGREPIGNORE PRESENT"
+bash "$SA" "$C" all >/dev/null; hasnt "all mode scans the whole tree" "$(tail -1 "$FAKE/docker.log")" "--baseline-commit"
+finding ERROR detect-child-process src/app.py 2
+out=$(bash "$SA" "$C" diff); is "a finding fails the scan" "$?" 1; has "and is named, with its place" "$out" "FINDING ERROR detect-child-process src/app.py:2: bad thing"
+echo '{"results": [], "errors": [{"level": "error", "message": "rules could not be fetched"}]}' > "$FAKE/sast.json"
+out=$(bash "$SA" "$C" diff); is "a scanner error is not a pass" "$?" 2; has "and says why" "$out" "rules could not be fetched"
+clean; echo 3 > "$FAKE/sast.rc"; out=$(bash "$SA" "$C" diff); is "no scanner is not a pass" "$?" 2; has "and says so" "$out" "SAST could not run: the scanner exited 3"
+clean
+gate7s() { reviewed; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
+finding WARNING detect-non-literal-regexp src/app.py 2; out=$(gate7s)
+has "the build gate fails on a finding the branch adds" "$out" "flags code this branch adds"; has "and names it" "$out" "src/app.py:2"
+echo 3 > "$FAKE/sast.rc"; has "and on a scan that could not run" "$(gate7s)" "SAST could not run"
+clean; has "a branch the scanner passes, passes" "$(gate7s)" "PASS build"
+shipgate() { bash "$F/gate.sh" ship "$C" issue/7-t 2>&1; }
+printf '# risk v0.3.0\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; echo 0.3.0 >> "$C/CHANGELOG.md"; echo r > "$C/README.md"; commit "$C" "ship"
+finding WARNING detect-non-literal-regexp scripts/old.js 9; out=$(shipgate)
+has "ship wants every finding in the repo named under Attention" "$out" "does not name"; has "by path and line" "$out" "  scripts/old.js:9"
+printf '# risk v0.3.0\n## Attention\n- scripts/old.js:9: the regex comes from a constant, so no input reaches it.\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"
+has "naming it passes" "$(shipgate)" "VERSION 0.3.0"
+clean; has "a clean repo needs nothing named" "$(printf '# risk v0.3.0\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"; shipgate)" "VERSION 0.3.0"
+
 # ---------------------------------------------------------------- verify: the walkthrough the human watches
 C=$(newrepo verify); R=tester/verify
 printf '# B\n## Done means\n- [ ] the page shows the forecast\n- [ ] a bad place gives the Error page\n## Assumptions\n' > "$C/.factory/brief.md"

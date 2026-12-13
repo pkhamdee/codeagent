@@ -111,6 +111,16 @@ walkthrough() {
        [ "$(wc -c < "$clone/$f")" -le $((max * 1024 * 1024)) ] || fail "the recording $f is over $max MB: record the done predicates only, at a smaller size" ;;
   esac
 }
+# scan <diff|all>: the static security scan (sast.sh). Sets scan_out to its findings and returns 1
+# when there are any. A scan that could not run fails the gate: a security check that did not run
+# must never read as one that passed.
+scan() {
+  local rc
+  scan_out=$(bash "$(dirname "$0")/sast.sh" "$clone" "$1" "$base" 2>&1); rc=$?
+  [ $rc -le 1 ] || fail "$scan_out"
+  scan_out=$(echo "$scan_out" | grep '^FINDING ')
+  return $rc
+}
 tickets_json() {
   gh issue list -R "$repo" --label factory:ticket --state all --limit 1000 \
     --json number,title,state,body,labels,blockedBy,parent
@@ -172,6 +182,9 @@ build)
   unticked=$(echo "$issue" | jq -r .body | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -E '\(ruling: [^)]{10,}\)' | head -3)
   [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria. Tick each, or end it with '(ruling: <why it stands unmet>)': $unticked"
   committed
+  # The scanner sees what a tired reviewer misses, so nothing the branch adds may carry a finding.
+  scan diff || fail "the security scan (sast.sh) flags code this branch adds. Fix the code; a .semgrepignore or a nosemgrep comment does not count. If a finding is wrong, change the code so the scanner can see it is safe, and log the ruling:
+$scan_out"
   # The review is on record, for exactly the code being landed.
   record "$fd/reviews/issue-$ticket.md" "the review record" "save the reviewer's final report there"
   # A risky change needs a second, independent look before it merges on agent review alone.
@@ -245,6 +258,14 @@ ship)
     echo "$attention" | grep -qE "#$n([^0-9]|\$)" || unnamed="$unnamed #$n"
   done
   [ -z "$unnamed" ] || fail "RELEASE.md's Attention section does not name the high-risk ticket(s)$unnamed. Name each, with what made it high-risk (its .factory/reviews/issue-<n>-risk.md) and what the adversary tried."
+  # Every finding the scanner makes in the whole repo, old code included, is in front of the human.
+  if ! scan all; then
+    unnamed=$(echo "$scan_out" | while read -r _ _ _ at _; do at=${at%:}; echo "$attention" | grep -qF "$at" || echo "  $at"; done)
+    [ -z "$unnamed" ] || fail "the security scan (sast.sh <clone> all) flags code that RELEASE.md's Attention section does not name. Name each by <path>:<line>, with whether it is real and what was done about it:
+$unnamed
+All findings:
+$scan_out"
+  fi
   committed; changed .factory/RELEASE.md; check_green
   echo "VERSION $version" ;;
 *) die "unknown stage: $stage" ;;
