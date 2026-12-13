@@ -9,7 +9,7 @@ frame ─► ⏸ brief PR ─► spec ─► ⏸ spec PR ─► security ─► 
 
 ## Where things live
 
-- `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoint pull requests, release mode and hotfix mode, and its scripts (`provision`, `branch`, `gate`, `land`, `checkpoint`, `release`, `forward-port`, and the brakes `attempt`, `lock`, `timer`). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
+- `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoint pull requests, release mode and hotfix mode, and its scripts (`provision`, `branch`, `gate`, `land`, `checkpoint`, `release`, `forward-port`, and the brakes `attempt`, `lock`, `timer`, and `sast`, the static security scan). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
 - `.claude/skills/platform/` is production: Flux on Rancher Desktop synced from the private fleet repo (`factory.toml` `fleet_repo`), a registry in the cluster, and its scripts (`bootstrap`, `onboard`, `promote`, `watch`, `bot`).
 - `tests/` holds the factory's own tests: `bash tests/run.sh` (it also runs `tests/contract_test.py`, which checks that the conductor's stage table, `gate.sh`, the skills, the seats, the guard, the settings and `docs/SKILL-MAP.md` agree) and `python3 tests/guard_test.py`. Run both after changing a script or the guard; CI does.
 - `.claude/skills/` also holds one skill per stage and the discipline skills they use. Most are blended from `vendor/`; `docs/SKILL-MAP.md` says what came from where.
@@ -19,6 +19,7 @@ frame ─► ⏸ brief PR ─► spec ─► ⏸ spec PR ─► security ─► 
 - Releases follow eshop-infra's tag-based workflow: `release/<major>.x` per major series, candidates `vX.Y.Z-rc.N` in QA, `vX.Y.Z` on the commit QA passed. Every fix on a release branch is forward-ported to `main` (`forward-port.sh`); `release.sh` refuses a candidate while one is missing.
 - Tickets are GitHub issues in the product's repo: one `factory:spec` parent, `factory:ticket` sub-issues with native blocked-by edges. A ticket is built on `issue/<n>-<slug>` and closed by the pull request that merges it.
 - `learnings/` holds what each finished product taught the factory, as proposals for you, and `learnings/scores.tsv`, each product's grade against every rubric in `scorers/` (advisory: no gate reads them).
+- Security is checked in layers, because no single green check certifies a codebase: the threat model before code (`security-review`), the reviewer and `risk.sh` on every ticket, a static scan of what every branch adds (`sast.sh diff`, Semgrep CE in Docker, in the build gate), the same scan of the whole repo before research in feature mode and before release (named in the release note's Attention), and adversaries against the running product in verify.
 - `factory.toml` declares every setting; `factory.local.toml` may set only those, or its own `x-` keys. The scripts refuse anything else, so a typo cannot leave a default in force.
 
 ## Rules for a factory run

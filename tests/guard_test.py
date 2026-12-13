@@ -31,6 +31,7 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", f"gh issue comment 3 -R o/x --body-file {UNMARKED}", 2),
     ("stage-runner", "Bash", "gh pr create -R o/x", 2),
     ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/gate.sh build {W}/x b 3", 0),
+    ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/sast.sh {W}/x diff", 0),   # reads only
     ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/land.sh {W}/x b t f", 2),
     ("stage-runner", "Bash", f"bash .claude/skills/platform/scripts/promote.sh {W}/x prod v1.0.0", 2),
     ("stage-runner", "Bash", "DOCKER_HOST=x docker build -t a:try .", 0),

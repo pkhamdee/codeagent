@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# A fake docker for tests/run.sh. Only `docker run ... semgrep scan ...` (sast.sh) works: it logs its
+# arguments to $FAKE/docker.log, notes whether the scanned copy holds a .semgrepignore, writes
+# $FAKE/sast.json (or a clean result) to the /out mount, and exits with $FAKE/sast.rc (default 0).
+# Every other call fails, as on a machine without Docker.
+echo "$*" >> "$FAKE/docker.log"
+case " $* " in *" semgrep scan "*) ;; *) exit 1 ;; esac
+out=""; src=""; prev=""
+for a in "$@"; do
+  if [ "$prev" = -v ]; then case "$a" in *:/out) out=${a%:/out} ;; *:/src) src=${a%:/src} ;; esac; fi
+  prev=$a
+done
+[ -f "$src/.semgrepignore" ] && echo "SEMGREPIGNORE PRESENT" >> "$FAKE/docker.log"
+if [ -f "$FAKE/sast.json" ]; then cp "$FAKE/sast.json" "$out/sast.json"; else echo '{"results": [], "errors": []}' > "$out/sast.json"; fi
+exit "$(cat "$FAKE/sast.rc" 2>/dev/null || echo 0)"
