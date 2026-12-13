@@ -3,6 +3,17 @@
 # Nothing here reaches GitHub or a cluster. Run: bash tests/run.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# This machine's own settings (factory.local.toml) must not reach the tests. lib.sh reads some of
+# them once, when it is sourced, so a test that writes its own settings would disagree with a
+# script that reads the file afresh. Move the file aside for the run, and put it back however the
+# run ends. A test that needs settings writes $LOCAL and removes it when done.
+LOCAL="$ROOT/factory.local.toml"; SAVED="$ROOT/factory.local.toml.saved-by-tests"
+if [ -f "$SAVED" ]; then
+  echo "error: an interrupted run left this machine's settings in $SAVED. Move it back to $LOCAL, then run again." >&2; exit 1
+fi
+[ -f "$LOCAL" ] && mv "$LOCAL" "$SAVED"
+restore_local() { rm -f "$LOCAL"; if [ -f "$SAVED" ]; then mv "$SAVED" "$LOCAL"; fi; }
+trap restore_local EXIT; trap 'exit 130' INT TERM HUP
 F="$ROOT/.claude/skills/factory/scripts"
 export FAKE; FAKE=$(cd "$(mktemp -d)" && pwd -P)
 export HOME="$FAKE/home"; mkdir -p "$HOME" "$FAKE/remotes/tester" "$FAKE/work"
@@ -38,6 +49,7 @@ newrepo() { # newrepo <name>: a "GitHub" repo tester/<name> with one commit on m
 commit() { git -C "$1" add -A && git -C "$1" commit -qm "$2"; }
 body=$(mktemp); echo "body" > "$body"
 . "$F/lib.sh"
+is "the machine's own settings do not reach the tests" "$APP_DOMAIN|$TLS_RESOLVER|$(work_dir)" "localhost||$HOME/repos/factory-work"
 
 # ---------------------------------------------------------------- ledger and carry
 C=$(newrepo led)
@@ -308,8 +320,7 @@ is "a second forward-port finds nothing" "$(bash "$F/forward-port.sh" "$C" 0 2>/
 
 # ---------------------------------------------------------------- platform facts and pin files
 P="$ROOT/.claude/skills/platform/scripts"
-L="$FACTORY_ROOT/factory.local.toml"; had=""; [ -f "$L" ] && { had=1; cp "$L" "$L.bak"; }
-printf 'app_domain = "apps.example.com"\ntls_resolver = "le"\nwork_dir = "%s"\n' "$FAKE/work" > "$L"
+printf 'app_domain = "apps.example.com"\ntls_resolver = "le"\nwork_dir = "%s"\n' "$FAKE/work" > "$LOCAL"
 out=$(bash "$P/where.sh" web)
 has "where.sh gives a product's URLs for this machine" "$out" "url_prod=https://web.apps.example.com"
 has "and the Docker socket" "$out" "docker_host=unix://"
@@ -319,15 +330,14 @@ pf="$FAKE/work/_fleet/clusters/local/web-prod.yaml"
 has "a pin file sets the environment's hostname" "$(cat "$pf")" "value: web.apps.example.com"
 has "TLS annotations are merged in" "$(cat "$pf")" "router.tls.certresolver: le"
 hasnt "never by replacing the product's annotations" "$(cat "$pf")" "path: /metadata/annotations"
-if [ -n "$had" ]; then mv "$L.bak" "$L"; else rm -f "$L"; fi
+rm -f "$LOCAL"
 
 # ---------------------------------------------------------------- the watcher checks that prod still works
 C=$(newrepo live); R=tester/live; mkdir -p "$C/deploy" "$FAKE/bin"
 printf 'echo "checking $1"; [ ! -f "%s/down" ]\n' "$FAKE" > "$C/deploy/smoke.sh"; commit "$C" "smoke"; git -C "$C" push -q origin main
 sha=$(git -C "$C" rev-parse HEAD)
 printf '#!/bin/sh\n[ ! -f "%s/off" ]\n' "$FAKE" > "$FAKE/bin/kubectl"; chmod +x "$FAKE/bin/kubectl"
-L="$FACTORY_ROOT/factory.local.toml"; had=""; [ -f "$L" ] && { had=1; cp "$L" "$L.bak"; }
-printf 'work_dir = "%s"\n' "$FAKE/work" > "$L"
+printf 'work_dir = "%s"\n' "$FAKE/work" > "$LOCAL"
 FL="$FAKE/work/_fleet"; rm -rf "$FL"; git init -q --bare "$FAKE/remotes/tester/fleet.git"; git init -q "$FL"; mkdir -p "$FL/clusters/local"
 bash -c ". '$F/lib.sh'; . '$P/fleet-lib.sh'; write_pin_file live prod $R; set_pin \"\$(pin_file live prod)\" prod $sha sha256:aa"
 commit "$FL" pins; git -C "$FL" remote add origin "https://github.com/tester/fleet.git"; git -C "$FL" push -q origin main
@@ -344,17 +354,16 @@ has "it is rechecked at once" "$(watch)" "(2 in a row)"; is "the second opens an
 due; has "it keeps checking" "$(watch)" "(3 in a row)"; is "one issue, however long it lasts" "$(issues)" OPEN
 rm "$FAKE/down"; due; has "recovery is logged" "$(watch)" "prod works again"; is "and closes the issue" "$(issues)" CLOSED
 is "the checks leave no worktree behind" "$(git -C "$C" worktree list | wc -l | tr -d ' ')" 1
-if [ -n "$had" ]; then mv "$L.bak" "$L"; else rm -f "$L"; fi
+rm -f "$LOCAL"
 
 # ---------------------------------------------------------------- portability and settings
 t=$(mktemp); printf 'one x\ntwo\n' > "$t"; sed_i -E -e 's/x/y/' "$t"
 is "sed_i edits in place, once, on this platform's sed" "$(tr '\n' '|' < "$t")" "one y|two|"
 is "fmt_time formats an epoch without date -r" "$(TZ=UTC fmt_time 1700000000 '%Y-%m-%d %H:%M')" "2023-11-14 22:13"
-L="$FACTORY_ROOT/factory.local.toml"; had=""; [ -f "$L" ] && { had=1; cp "$L" "$L.bak"; }
-printf 'app_domain = "apps.example.com"\ntls_resolver = "le"\nfleet_path = "clusters/server"\n' > "$L"
+printf 'app_domain = "apps.example.com"\ntls_resolver = "le"\nfleet_path = "clusters/server"\n' > "$LOCAL"
 out=$(bash -c ". '$F/lib.sh'; . '$ROOT/.claude/skills/platform/scripts/fleet-lib.sh'; echo \"\$(app_url web prod) \$(app_url web qa) \$FLEET_PATH \$(cfg merge_method x)\"")
 is "factory.local.toml wins, factory.toml fills the rest" "$out" "https://web.apps.example.com https://web-qa.apps.example.com clusters/server squash"
-if [ -n "$had" ]; then mv "$L.bak" "$L"; else rm -f "$L"; fi
+rm -f "$LOCAL"
 
 # ---------------------------------------------------------------- brakes
 C=$(newrepo brakes)
@@ -461,7 +470,7 @@ out=$(python3 "$SC" "$K"); is "a hidden character fails it" "$?" 1; has "and is 
 # ---------------------------------------------------------------- the parts agree (contract_test.py)
 out=$(python3 "$ROOT/tests/contract_test.py" 2>&1); is "the stage table, gate.sh, skills, seats, guard, settings and map agree" "$?:$out" "0:"
 K="$FAKE/contract"; mkdir -p "$K"
-(cd "$ROOT" && tar cf - --exclude=./vendor --exclude=./.git .) | (cd "$K" && tar xf -)
+(cd "$ROOT" && tar cf - --exclude=./vendor --exclude=./.git --exclude="./${SAVED##*/}" .) | (cd "$K" && tar xf -)
 ct() { python3 "$K/tests/contract_test.py" 2>&1; }
 drift() { # drift <name> <file> <python that edits s> <expected line>
   cp "$K/$2" "$K/$2.orig"

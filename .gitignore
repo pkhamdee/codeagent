@@ -3,3 +3,4 @@ ideas/accepted/
 __pycache__/
 .DS_Store
 factory.local.toml
+factory.local.toml.saved-by-tests
