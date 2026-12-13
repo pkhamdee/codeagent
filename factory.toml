@@ -28,6 +28,9 @@ bot_token_file = "~/.config/codeagent/bot-token"
 max_attempts = 3
 # Verification may send the product back to build this many times.
 max_verify_cycles = 3
+# A ticket that changes more lines than this outside tests and records is graded at least
+# medium risk by risk.sh, so a second fresh reviewer looks at it before it merges.
+risk_large_diff = 400
 # Total stage runs one product may use before the line stops and waits for you.
 max_runs = 60
 # A stage runner that takes longer than this is stopped and counted as a failed attempt.

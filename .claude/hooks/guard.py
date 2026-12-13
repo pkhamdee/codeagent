@@ -198,7 +198,7 @@ if confined:
                  rf"|(-v|--volume)[=\s]*{host}:|--mount[=\s]+\S*(source|src)={host}(,|\s|$))", cmd):
         deny("a container gets no access to the whole machine. Mount only the product clone.")
     for m in re.finditer(RUNS, cmd):
-        if m.group(2) not in ("gate", "checkpoint", "where"):
+        if m.group(2) not in ("gate", "checkpoint", "where", "risk"):   # each only reads, or checks
             deny(f"{m.group(2)}.sh belongs to the conductor. Commit on your branch and hand back; "
                  "the conductor lands, releases, and promotes.")
     rules = [

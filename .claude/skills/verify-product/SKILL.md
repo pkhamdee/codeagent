@@ -7,7 +7,7 @@ description: Factory stage after the product is live on dev. Prove the finished 
 
 Every ticket passed its own gate. That proves the pieces. This stage proves the whole, on the real artifact, against what the human asked for. You did not build this product, so trust nothing you did not run in this session.
 
-Output: `.factory/verify-report.md` and evidence under `.factory/evidence/verify/`, committed on the run's branch, and one ticket issue per failure. The conductor lands the branch through a pull request.
+Output: `.factory/verify-report.md` and evidence under `.factory/evidence/verify/`, committed on the run's branch, and one ticket issue per failure. When the verdict is VERIFIED, also `.factory/evidence/verify/walkthrough.md` and its recording (section 6). The conductor lands the branch through a pull request.
 
 ## 1. Start from an empty machine
 
@@ -55,7 +55,31 @@ For each `INCONCLUSIVE`, file a ticket that makes it verifiable (a missing fixtu
 
 Polish that the brief does not require is not a ticket. Write it under Notes for the human.
 
-## 6. Write the report
+## 6. Record the walkthrough
+
+Only when the verdict will be VERIFIED. At checkpoint 4 the human decides whether this goes to production, and a recording of it working is quicker to trust than a report. Walk each done predicate once more on dev, as a user, while recording. A predicate about a local-only behavior is walked on your clone; say so in its section.
+
+- **A product with a web UI:** a video. In your temp dir, install Playwright and Chromium (`npm i playwright && npx playwright install chromium`). Use one browser context for the whole walk, `newContext({ recordVideo: { dir, size: { width: 1280, height: 720 } } })`, with `slowMo` of about 300 ms so a person can follow it. Pause a second on each result. Close the context to write the file, then copy it to `.factory/evidence/verify/walkthrough.webm`. Record the predicates only: the gate refuses a file over 25 MB.
+- **A product without one** (a command, a service, a library): no video. Write `Recording: none (<why>)`, and put each command and what it printed in a fenced block in its section.
+- **Never record a secret.** The recording is committed, and dev may hold real data. Where a predicate would show one, use a test value or cover it, and say so in the section.
+
+`.factory/evidence/verify/walkthrough.md`, written fresh in this run:
+
+```markdown
+# Walkthrough: <product> at <sha>
+
+Recording: walkthrough.webm
+Where: <url_dev>
+
+### 1. <the done predicate, word for word>
+Did: <what you did, as a user would>
+Saw: ![<what it shows>](<a screenshot beside this file>) or a fenced transcript
+Result: VERIFIED
+```
+
+One `### ` section per done predicate, in the brief's order. The gate counts them, and checks that the recording is committed. GitHub shows this file with its screenshots inline, so the human can read it without starting anything.
+
+## 7. Write the report
 
 ```markdown
 # Verification report

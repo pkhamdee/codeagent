@@ -79,7 +79,11 @@ For a stage skill, also run the stage for real on a small idea. `/factory` refus
 
 Run `/factory "a tiny idea"` and stop at the checkpoint after the stage, or start a `stage-runner` on an existing clone with the conductor's prompt template. Then run `gate.sh` and read the stage's artifact.
 
-## 6. Commit
+## 6. When the change applies a proposal from `learnings/`
+
+At the top of that learnings file, add or extend a line `**Applied on <date>:** proposals <N, M>`, with any change you made to them. Keep each applied proposal's `Expect:` line. If it has none, write one with the human. The next retro checks each one against its run.
+
+## 7. Commit
 
 Commit the skill, its wiring, and the SKILL-MAP row together, with the failure sentence in the message. The factory runs it once the human has merged it to `origin/main`.
 

@@ -121,14 +121,17 @@ issue '- [x] a\n- [ ] b (ruling: the spec dropped this at checkpoint 2)'
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "no review record fails" "$out" "reviews/issue-7.md does not exist"
 mkdir -p "$C/.factory/reviews"; sha=$(git -C "$C" rev-parse HEAD)
 printf 'Verdict: APPROVED\nReviewed: %s\n\nreport\n' "$sha" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"
+# This ticket writes check.sh, as the walking skeleton does, which is high risk: an adversary's record too.
+printf 'Risk: high\nVerdict: APPROVED\nReviewed: %s\n' "$sha" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a reviewed, green ticket passes" "$out" "PASS build"
 echo more > "$C/app.txt"; commit "$C" "a change after the review"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "code changed after the review fails" "$out" "code changed after the review"
 git -C "$C" reset -q --hard HEAD~1
 reviewed() { printf 'Verdict: APPROVED\nReviewed: %s\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"; }
+riskrec() { printf 'Risk: %s\nVerdict: APPROVED\nReviewed: %s\n' "$1" "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"; }
 printf 'echo "token: [$(gh auth token 2>/dev/null)] home: $HOME"; exit 1\n' > "$C/.factory/check.sh"; commit "$C" "probe"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "check.sh changed after the review fails" "$out" "code changed after the review"
-reviewed
+reviewed; riskrec high
 out=$(GH_TOKEN=secret-token bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1)
 has "the check really ran" "$out" "token: []"
 hasnt "check.sh cannot see the factory's token" "$out" "secret-token"
@@ -144,7 +147,8 @@ issue '- [x] a'
 mkdir -p "$C/tests" "$C/.factory/reviews" "$C/.github/workflows"
 printf 'exit 0\n' > "$C/.factory/check.sh"; printf 'def test_a(): assert 1\n' > "$C/tests/test_a.py"; printf 'strict\n' > "$C/ruff.toml"
 printf 'a\n' > "$C/app.py"; printf 'on: push\n' > "$C/.github/workflows/ci.yml"; commit "$C" "skeleton"; git -C "$C" push -q origin main
-gate7() { reviewed; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
+# These change checks, which is high risk, so each also has the adversary's record.
+gate7() { reviewed; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
 fresh() { git -C "$C" checkout -q main; git -C "$C" branch -q -D issue/7-t 2>/dev/null; git -C "$C" checkout -q -b issue/7-t; echo "$RANDOM" >> "$C/app.py"; commit "$C" "feature"; mkdir -p "$C/.factory/reviews"; }
 WEAK="weakens a check"
 fresh; has "an ordinary change passes" "$(gate7)" "PASS build"
@@ -164,6 +168,77 @@ fresh; echo '# x' >> "$C/.factory/check.sh"; commit "$C" "fix the check
 Check-change: the check called a tool that no longer exists"; has "its own commit with a reason passes" "$(gate7)" "PASS build"
 echo '# y' >> "$C/.factory/check.sh"; commit "$C" "again"; has "a later change needs its own reason" "$(gate7)" "$WEAK"
 fresh; git -C "$C" rm -q tests/test_a.py; commit "$C" "oops"; git -C "$C" revert --no-edit HEAD >/dev/null; has "undoing it is enough" "$(gate7)" "PASS build"
+
+# ---------------------------------------------------------------- risk: what merges on agent review alone
+C=$(newrepo risk); R=tester/risk
+issue '- [x] a'
+mkdir -p "$C/src" "$C/tests" "$C/.factory/reviews"; printf 'exit 0\n' > "$C/.factory/check.sh"; echo a > "$C/src/app.py"
+commit "$C" "skeleton"; git -C "$C" push -q origin main
+grade() { (cd "$C" && git checkout -q main && git branch -q -D issue/7-t 2>/dev/null; git checkout -q -b issue/7-t && mkdir -p .factory/reviews && eval "$1") >/dev/null 2>&1; commit "$C" "change"; bash "$F/risk.sh" "$C" 7; }
+has "a plain change is low" "$(grade 'echo b >> src/app.py')" "RISK low"
+has "tests alone are low" "$(grade 'echo "def test_auth(): pass" > tests/test_auth_token.py')" "RISK low"
+has "auth code is high" "$(grade 'echo x > src/auth.py')" "high: auth, session or secrets code: src/auth.py"
+hasnt "an author is not auth" "$(grade 'echo x > src/authors.py')" "RISK high"
+has "a migration is high" "$(grade 'mkdir -p db/migrations && echo x > db/migrations/001.sql')" "high: a data migration"
+has "CI is high" "$(grade 'mkdir -p .github/workflows && echo x > .github/workflows/ci.yml')" "high: what checks the product"
+has "packaging is medium" "$(grade 'echo x > Dockerfile')" "medium: how the product is built or deployed: Dockerfile"
+has "a shell sink is high" "$(grade 'echo "subprocess.run(cmd, shell=True)" >> src/app.py')" "adds code that runs or renders input"
+has "innerHTML is high" "$(grade 'echo "el.innerHTML = name" > src/view.js')" "src/view.js"
+hasnt "the same text in a test is not" "$(grade 'echo "el.innerHTML = name" > tests/view.test.js')" "RISK high"
+has "a dependency is medium" "$(grade 'echo "{}" > package.json')" "medium: dependencies changed: package.json"
+has "a large change is medium" "$(grade 'seq 1 500 > src/big.py')" "medium: 500 lines changed"
+hasnt "a large record is not" "$(grade 'mkdir -p .factory/evidence && seq 1 500 > .factory/evidence/log.txt')" "medium"
+issue '- [x] passwords are hashed (security)'
+out=$(grade 'echo b >> src/app.py'); has "a security criterion is medium" "$out" "medium: ticket #7 has a security criterion: passwords are hashed (security)"; has "not high" "$out" "RISK medium"
+issue '- [x] a'
+gate7r() { reviewed; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
+out=$(grade 'echo b >> src/app.py' >/dev/null; gate7r); has "low risk passes on one review" "$out" "PASS build"; has "and says its risk" "$out" "RISK low"
+out=$(grade 'echo x > src/auth.py' >/dev/null; gate7r); has "high risk without a second record fails" "$out" "issue-7-risk.md does not exist: this change is RISK high"
+has "and names an adversary" "$out" "Have an adversary look at it"
+riskrec medium; out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a medium record does not cover high" "$out" "does not say 'Risk: high'"
+riskrec high; out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "an adversary's record passes high" "$out" "PASS build"
+echo y >> "$C/src/auth.py"; commit "$C" "after"; reviewed
+out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "code changed after the risk record fails" "$out" "code changed after the high-risk record"
+out=$(grade 'echo "{}" > package.json' >/dev/null; reviewed; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a deeper look than needed counts" "$out" "PASS build"
+# ship: every high-risk ticket since the last release is named under Attention
+git -C "$C" checkout -q issue/7-t; git -C "$C" reset -q --hard main; mkdir -p "$C/.factory/reviews"; echo x > "$C/src/auth.py"; commit "$C" "auth"; reviewed; riskrec high
+printf '# risk v0.2.0\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; echo 0.2.0 > "$C/CHANGELOG.md"; echo r > "$C/README.md"; commit "$C" "ship"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "ship refuses a release note that hides a high-risk ticket" "$out" "does not name the high-risk ticket(s) #7"
+printf '# risk v0.2.0\n## Attention\n- #70 is fine\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "#70 is not #7" "$out" "high-risk ticket(s) #7"
+printf '# risk v0.2.0\n## Attention\n- #7 changed login (RISK high); the adversary found nothing\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "naming it passes" "$out" "VERSION 0.2.0"
+git -C "$C" tag v0.2.0; printf '# risk v0.2.1\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; echo 0.2.1 >> "$C/CHANGELOG.md"; commit "$C" "next"
+out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "a ticket already released is not asked for again" "$out" "VERSION 0.2.1"
+git -C "$C" tag -d v0.2.0 >/dev/null
+
+# ---------------------------------------------------------------- verify: the walkthrough the human watches
+C=$(newrepo verify); R=tester/verify
+printf '# B\n## Done means\n- [ ] the page shows the forecast\n- [ ] a bad place gives the Error page\n## Assumptions\n' > "$C/.factory/brief.md"
+printf 'exit 0\n' > "$C/.factory/check.sh"; commit "$C" "brief"; git -C "$C" push -q origin main
+bash "$F/branch.sh" "$C" factory/verify-1 >/dev/null; V="$C/.factory/evidence/verify"; mkdir -p "$V"
+vgate() { bash "$F/gate.sh" verify "$C" factory/verify-1 2>&1; }
+printf '# Verification report\n\nVerdict: VERIFIED\n' > "$C/.factory/verify-report.md"; commit "$C" "report"
+has "VERIFIED needs a walkthrough" "$(vgate)" "walkthrough.md does not exist"
+printf '# Walkthrough\nRecording: walkthrough.webm\n### 1. the page shows the forecast\n' > "$V/walkthrough.md"; commit "$C" "walk"
+has "one section per done predicate" "$(vgate)" "has 1 '### ' section(s) for the brief's 2 done predicate(s)"
+printf '### 2. a bad place gives the Error page\n' >> "$V/walkthrough.md"; commit "$C" "walk"
+has "the recording it names must be committed" "$(vgate)" "walkthrough.webm is not committed"
+head -c 2048 /dev/urandom > "$V/walkthrough.webm"; commit "$C" "video"
+has "a walkthrough with its recording passes" "$(vgate)" "VERDICT VERIFIED"
+sed -i.bak 's/^Recording:.*/Recording: none/' "$V/walkthrough.md"; rm -f "$V/walkthrough.md.bak"; commit "$C" "no video"
+has "no recording needs a reason" "$(vgate)" "without saying why"
+sed -i.bak 's/^Recording:.*/Recording: none (a command line tool: the transcripts are inline)/' "$V/walkthrough.md"; rm -f "$V/walkthrough.md.bak"; commit "$C" "cli"
+has "a reason is enough" "$(vgate)" "VERDICT VERIFIED"
+sed -i.bak '/^Recording:/d' "$V/walkthrough.md"; rm -f "$V/walkthrough.md.bak"; commit "$C" "none"
+has "the Recording line is required" "$(vgate)" "needs a line 'Recording:"
+git -C "$C" checkout -q main; git -C "$C" merge -q --ff-only factory/verify-1; git -C "$C" push -q origin main
+bash "$F/branch.sh" "$C" factory/verify-2 >/dev/null
+printf '# Verification report\n\nVerdict: VERIFIED\ncycle 2\n' > "$C/.factory/verify-report.md"; commit "$C" "report 2"
+has "an earlier cycle's walkthrough does not count" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "walkthrough.md was not written on this branch"
+printf '# Verification report\n\nVerdict: NOT VERIFIED\n' > "$C/.factory/verify-report.md"; commit "$C" "not verified"
+db "d['issues'].append({'repo':'$R','number':9,'state':'OPEN','title':'fix','labels':[{'name':'factory:ticket'}],'body':''})"
+hasnt "NOT VERIFIED needs no walkthrough" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "walkthrough"
 
 # ---------------------------------------------------------------- a new branch, and the deploy gate
 C=$(newrepo web); mkdir -p "$C/.factory/out" "$C/docs" "$C/deploy/base" "$C"/deploy/overlays/{dev,qa,prod} "$FAKE/kbin"
@@ -303,6 +378,40 @@ has "one failure is retried, however often the gate ran" "$(bash "$F/attempt.sh"
 gatefail; out=$(bash "$F/attempt.sh" "$C" frame); is "the same failure again stops the stage" "$?" 3
 has "and says so" "$out" "EXHAUSTED frame: the last two attempts failed the gate the same way"
 out=$(bash "$F/attempt.sh" "$C" frame); is "and it stays stopped" "$?" 3
+
+# ---------------------------------------------------------------- metrics
+C=$(newrepo metrics); M="$F/metrics.sh"
+has "no runs yet says so" "$(bash "$M" "$C" summary)" "no runs recorded"
+bash "$F/attempt.sh" "$C" frame >/dev/null
+has "attempt.sh starts the clock" "$(ledger "$C" get metrics.start.frame)" "$(date +%s | cut -c1-6)"
+has "a started run is reported before it ends" "$(bash "$M" "$C" summary)" "1 started, none ended"
+ledger "$C" set metrics.start.frame $(( $(date +%s) - 600 ))
+has "end measures the minutes itself" "$(bash "$M" "$C" end frame pass 120,000 40)" "recorded frame pass: 10.0 min, 120000 tokens"
+is  "and clears the clock" "$(ledger "$C" get metrics.start.frame)" ""
+bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 fail 300000 90 >/dev/null
+bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 timeout >/dev/null
+out=$(bash "$M" "$C" end build:3 pass 50000 2>&1); has "an end with no start still records, without minutes" "$out" "no start noted for build:3"
+out=$(bash "$M" "$C" end spec maybe 2>&1); is "an unknown outcome is refused" "$?" 1
+out=$(bash "$M" "$C" end spec pass lots 2>&1); is "a token count that is not a number is refused" "$?" 1
+is  "refused ends write nothing" "$(grep -c spec "$C/.factory/out/metrics.tsv")" 0
+out=$(bash "$M" "$C" summary)
+has "summary counts outcomes" "$out" "Runs: 4 (2 passed, 1 failed, 1 timed out)."
+has "summary names runs with no token count" "$out" "Without a token count: 1."
+has "summary totals tokens" "$out" "Tokens: 470k."
+has "tickets roll up under build" "$out" "build          3       1      350k"
+has "summary names the costliest key" "$out" "Costliest by tokens: build:3 350k, frame 120k"
+has "the status line is one line" "$(bash "$M" "$C" line | wc -l | tr -d ' ')" 1
+has "and gives the totals" "$(bash "$M" "$C" line)" "4 runs (1 failed, 1 timed out), 470k tokens"
+bash "$M" "$C" start verify; bash "$M" "$C" start verify
+has "a run never ended is kept, not lost" "$(bash "$M" "$C" summary)" "Started and never recorded: 2."
+ledger "$C" set verify_cycles 2; T="$FAKE/runs.tsv"
+has "row appends the product's totals" "$(bash "$M" "$C" row "$T")" "appended metrics"
+bash "$M" "$C" row "$T" >/dev/null
+is  "with one header, and a row per call" "$(grep -c . "$T")" 3
+is  "the header names the columns" "$(head -1 "$T" | cut -f1-4)" "$(printf 'date\tproduct\tfactory\truns')"
+is  "the row has the counts" "$(sed -n 2p "$T" | cut -f2,4-9,12)" "$(printf 'metrics\t5\t2\t1\t1\t1\t470000\t2')"
+out=$(bash "$M" "$(newrepo norows)" row "$T" 2>&1); is "a product with no runs appends nothing" "$?" 1
+hasnt "metrics are never committed" "$(git -C "$C" status --porcelain)" "metrics"
 bash "$F/attempt.sh" "$C" clear frame "try again"; has "clear resets it" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 1 of 3"
 gatefail; bash "$F/attempt.sh" "$C" frame >/dev/null; echo '# x' > "$C/.factory/brief.md"; gatefail
 has "a different failure is progress" "$(bash "$F/attempt.sh" "$C" frame)" "ATTEMPT 3 of 3"
