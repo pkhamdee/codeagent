@@ -191,6 +191,7 @@ First `bash $F/metrics.sh <clone> summary > <clone>/.factory/out/metrics-summary
 - Tickets: N built, N given up   Verify cycles: N   QA candidates: N   Gate failures: N
 - Cost: <the output of `bash $F/metrics.sh <clone> line`>
 - QA: vX.Y.Z-rc.N passed   Prod: vX.Y.Z smoke passed
+- Scores: <N of M rubrics passing; each failing one by name> (learnings/scores.tsv; advisory)
 - Read first: the release's Attention section, then learnings/<slug>.md
 ```
 

@@ -11,6 +11,8 @@ What this factory took from each source, how it was bent, and what was left on t
 | **mattpocock/skills** (Matt Pocock) | The shape of the work. Specs as user stories plus decisions, tracer-bullet tickets with blocking edges and a frontier, GitHub issues with native dependencies, seams for tests, a glossary, and the software-factory vocabulary (brakes before accelerators). | Interview-driven: grilling and ticket quizzes assume the human is present for every question. |
 | **software-factory-agent** (pkhamdee) | The run as a chain of single-job agents conducted by a skill, with the handoffs written in that skill. A security architect before any code. A DevOps engineer that makes the result deployable: environment manifest, build once and promote, health checks, rollback. Four human checkpoints. | Builders split by layer (backend, frontend), every agent's full output pasted to the next, gates in prose, and the human opens the PR. |
 
+The Open Factory Spec (warpdotdev/open-factory-spec v0.1, a format for declaring agent factories) is not a skill collection either. Three of its ideas are here: one declared stage table that the rest must agree with (`tests/contract_test.py` checks `gate.sh`, the skills, the seats and this map against the conductor's table), strict settings (`check_config` in `factory/scripts/lib.sh` refuses an unknown key; a machine's own keys start with `x-`), and scorers. Its natural-language transitions were left out: here the next stage is decided by code.
+
 The repository workflow is not from a skill collection. It follows `pkhamdee/eshop-infra` (`docs/git-workflow.md`, `docs/agents/issue-tracker.md`): one issue per task, an `issue/<n>-<slug>` branch per issue, a pull request into a protected `main` that merges when its checks are green, and releases as annotated `vX.Y.Z` tags on `release/N.x`. The factory takes its release candidates, promotion by pull request, and smoke tests recorded as GitHub Deployments, and replaces its sign-off pull request with checkpoint 4 in the conductor.
 
 ## The blend in one paragraph
@@ -52,7 +54,7 @@ software-factory-agent's conductor is prose: "wait for all checks passing". Ours
 | `deploy-pipeline` | software-factory-agent `devops-engineer`, `devops-pipeline`; eshop-infra | Targets the local platform: Kustomize overlays per environment, images built on the cluster's engine, a smoke test, a runbook with rollback. Never applies anything itself. |
 | `ship-release` | superpowers `finishing-a-development-branch`; pstack `show-me-your-work`, `technical-writing`; eshop-infra's tag-based release workflow | Prepares the release on a branch. The conductor cuts a candidate for QA, shows the Attention section at checkpoint 4, then releases and promotes to prod. |
 | `platform` | eshop-infra (Flux, promotion PRs, Deployments) | Reference and scripts for the local Rancher Desktop production: bootstrap, onboard, promote with automatic prod rollback. |
-| `retro` | pstack `reflect`, `correct`; mattpocock `retro` | Writes proposals to `learnings/`. Never edits a skill. |
+| `retro` | pstack `reflect`, `correct`; mattpocock `retro`; Open Factory Spec scorers | Writes proposals to `learnings/`. Never edits a skill. Has each `scorers/<slug>.md` rubric judged by a `scorer` seat and keeps the grades in `learnings/scores.tsv` (`scripts/score.py`), so lessons rest on numbers that compare across products. |
 
 ### Discipline skills
 
@@ -80,6 +82,7 @@ software-factory-agent's conductor is prose: "wait for all checks passing". Ours
 | `reviewer` | superpowers task reviewer |
 | `adversary` | pstack interrogate brief |
 | `cold-reader` | superpowers builder check, pstack trail review |
+| `scorer` | Open Factory Spec scorers: LLM-as-a-judge with fixed labels and a passing score. Here it grades a finished product's record, not a transcript, and only advises: no gate reads it. |
 
 ## Left on the shelf, and why
 

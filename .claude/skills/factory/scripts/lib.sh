@@ -16,6 +16,7 @@ info() { echo "$*" >&2; }
 # merging it. The guard refuses a command that sets it, so a session cannot give itself the pass.
 require_reviewed() {
   local base changed
+  check_config
   [ "${FACTORY_UNREVIEWED:-}" = 1 ] && return 0
   base=$(git -C "$FACTORY_ROOT" merge-base HEAD origin/main 2>/dev/null) \
     || die "UNREVIEWED: cannot compare the factory with origin/main. Run 'git fetch origin' in $FACTORY_ROOT."
@@ -41,6 +42,30 @@ cfg() {
     [ -n "$v" ] && { echo "${v/#\~/$HOME}"; return; }
   done
   echo "${2/#\~/$HOME}"
+}
+
+# check_config: refuse settings cfg would silently ignore. Every key factory.toml declares is
+# known; factory.local.toml may set only those, or its own keys starting with x-. A typo
+# (max_attemps), a line that is not `key = value`, or a key set twice in one file (cfg reads the
+# first) would otherwise leave the default in force without a word. Called by require_reviewed,
+# so it runs when a conductor session starts, provisions, or counts an attempt.
+check_config() {
+  local known f keys bad="" k
+  [ -f "$FACTORY_ROOT/factory.toml" ] || return 0
+  known=$(sed -n 's/^[[:space:]]*\([A-Za-z0-9_-]*\)[[:space:]]*=.*/\1/p' "$FACTORY_ROOT/factory.toml")
+  for f in factory.toml factory.local.toml; do
+    [ -f "$FACTORY_ROOT/$f" ] || continue
+    # `|| true` throughout: the callers run with set -e and pipefail, and no match is the good case.
+    k=$(grep -nvE '^[[:space:]]*(#.*)?$|^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=' "$FACTORY_ROOT/$f" | head -1 || true)
+    [ -n "$k" ] && bad="$bad
+  $f:${k%%:*}: not a 'key = value' line"
+    keys=$(sed -n 's/^[[:space:]]*\([A-Za-z0-9_-]*\)[[:space:]]*=.*/\1/p' "$FACTORY_ROOT/$f")
+    for k in $(printf '%s\n' "$keys" | sort | uniq -d || true); do bad="$bad
+  $f: '$k' is set twice (only the first counts)"; done
+    for k in $(printf '%s\n' "$keys" | grep -v '^x-' | grep -vxF "$known" || true); do bad="$bad
+  $f: unknown key '$k' (factory.toml declares every key; a machine's own keys start with x-)"; done
+  done
+  [ -z "$bad" ] || die "factory settings would be ignored:$bad"
 }
 
 # sed_i <sed args...> <file>: edit a file in place, the same way on BSD and GNU sed.

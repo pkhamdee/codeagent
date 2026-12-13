@@ -61,6 +61,8 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Agent", "general-purpose", 2),
     ("stage-runner", "Agent", "Explore", 2),
     ("reviewer", "Agent", "adversary", 0),
+    ("stage-runner", "Agent", "scorer", 0),                                                # the retro run's judge
+    ("scorer", "Agent", "general-purpose", 2),                                             # a seat is confined too
     ("", "Agent", "general-purpose", 0),
     ("", "Bash", "gh pr merge 5 -R o/x --squash", 2),
     ("", "Bash", "gh api -X PUT repos/o/x/pulls/5/merge", 2),
