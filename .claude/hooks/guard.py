@@ -28,8 +28,8 @@ try:
 except Exception:
     sys.exit(0)
 
-FACTORY_AGENTS = {"stage-runner", "reviewer", "cold-reader", "adversary", "security-architect"}
-SEATS = {"reviewer", "cold-reader", "adversary"}
+FACTORY_AGENTS = {"stage-runner", "reviewer", "cold-reader", "adversary", "security-architect", "scorer"}
+SEATS = {"reviewer", "cold-reader", "adversary", "scorer"}
 MARK = "🤖 codeagent"
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2]).resolve()
 

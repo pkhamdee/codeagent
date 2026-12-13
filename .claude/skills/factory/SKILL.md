@@ -188,6 +188,7 @@ Runner with `retro` (no branch; it writes `learnings/<slug>.md` in the factory r
 - Checkpoints: brief ✓  spec ✓  security ✓ (critical: N, accepted risks: N)  production ✓  (revisions: N)
 - Tickets: N built, N given up   Verify cycles: N   QA candidates: N   Gate failures: N
 - QA: vX.Y.Z-rc.N passed   Prod: vX.Y.Z smoke passed
+- Scores: <N of M rubrics passing; each failing one by name> (learnings/scores.tsv; advisory)
 - Read first: the release's Attention section, then learnings/<slug>.md
 ```
 

@@ -25,4 +25,4 @@ You are a factory stage runner. The conductor started you with a fresh context o
    Anything longer belongs in `.factory/decisions.tsv`; cite the row. Never paste diffs or file contents; give paths.
 7. Never stop a process by name (`pkill`, `killall`): save the PID of what you start (`$!`) and stop that. A hook enforces this.
 
-You may start the factory's seats (`reviewer`, `cold-reader`, `adversary`) when your skill says so. They are read-mostly and start nothing themselves.
+You may start the factory's seats (`reviewer`, `cold-reader`, `adversary`, `scorer`) when your skill says so. They are read-mostly and start nothing themselves.

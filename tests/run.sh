@@ -349,5 +349,56 @@ has "it lists network use" "$out" "SKILL.md:2: network"; has "credentials" "$out
 printf 'be\342\200\213nign\n' >> "$K/SKILL.md"
 out=$(python3 "$SC" "$K"); is "a hidden character fails it" "$?" 1; has "and is located" "$out" "SKILL.md:4: U+200B"
 
+# ---------------------------------------------------------------- the parts agree (contract_test.py)
+out=$(python3 "$ROOT/tests/contract_test.py" 2>&1); is "the stage table, gate.sh, skills, seats, guard, settings and map agree" "$?:$out" "0:"
+K="$FAKE/contract"; mkdir -p "$K"
+(cd "$ROOT" && tar cf - --exclude=./vendor --exclude=./.git .) | (cd "$K" && tar xf -)
+ct() { python3 "$K/tests/contract_test.py" 2>&1; }
+drift() { # drift <name> <file> <python that edits s> <expected line>
+  cp "$K/$2" "$K/$2.orig"
+  python3 -c "import sys; p=sys.argv[1]; s=open(p).read(); $3; open(p,'w').write(s)" "$K/$2"
+  has "$1" "$(ct)" "$4"; mv "$K/$2.orig" "$K/$2"
+}
+drift "a gate case the table does not list is caught" .claude/skills/factory/scripts/gate.sh \
+  "s=s.replace('ship)', 'smoke) ;;\nship)', 1)" "gate.sh has a case 'smoke'"
+drift "a table stage without its gate case is caught" .claude/skills/factory/SKILL.md \
+  "s=s.replace('| retro | \`retro\` | none (main) | none |', '| retro | \`retro\` | none (main) | lessons written |')" "gives 'retro' a gate"
+drift "a skill the table names must exist" .claude/skills/factory/SKILL.md \
+  "s=s.replace('| \`frame-idea\` |', '| \`frame-ideas\` |', 1)" "skill 'frame-ideas'"
+drift "a seat the guard does not confine is caught" .claude/hooks/guard.py \
+  "s=s.replace(', \"scorer\"}', '}', 1)" "lacks 'scorer'"
+drift "seats the runner names must be the seats the guard allows" .claude/agents/stage-runner.md \
+  "s=s.replace(', \`scorer\`)', ')')" "stage-runner.md names seats"
+drift "a setting a script reads must be declared" factory.toml \
+  "s=s.replace('max_runs = 60', '')" "reads setting 'max_runs'"
+drift "a rubric for a stage that does not exist is caught" scorers/review-rigor.md \
+  "s=s.replace('stage: build', 'stage: bulid')" "stage 'bulid' is not in the stage table"
+drift "a rubric without a failing label is caught" scorers/review-rigor.md \
+  "s=s.replace('| 0.0 |', '| 0.9 |').replace('| 0.5 |', '| 0.8 |')" "one below it"
+mkdir -p "$K/.claude/skills/orphan"; echo x > "$K/.claude/skills/orphan/SKILL.md"
+has "a skill without a SKILL-MAP row is caught" "$(ct)" "no row for skill 'orphan'"; rm -rf "$K/.claude/skills/orphan"
+is "and the copy agrees again" "$(ct; echo $?)" 0
+
+# ---------------------------------------------------------------- settings are checked
+KL="$K/.claude/skills/factory/scripts/lib.sh"
+cfgcheck() { (set -euo pipefail; . "$KL"; check_config; echo OK) 2>&1; }   # as the scripts run it
+is "the shipped settings pass" "$(cfgcheck)" OK
+printf 'work_dir = "/w"\nx-my-note = "kept"\n' > "$K/factory.local.toml"; is "known keys and x- keys pass" "$(cfgcheck)" OK
+printf 'max_attemps = 5\n' > "$K/factory.local.toml"; has "a misspelt key is refused" "$(cfgcheck)" "unknown key 'max_attemps'"
+printf 'max_runs: 9\n' > "$K/factory.local.toml"; has "a line that is not key = value is refused" "$(cfgcheck)" "factory.local.toml:1: not a 'key = value'"
+printf 'work_dir = "/a"\nwork_dir = "/b"\n' > "$K/factory.local.toml"; has "a key set twice is refused" "$(cfgcheck)" "'work_dir' is set twice"
+out=$(cd "$K" && bash .claude/skills/factory/scripts/attempt.sh "$C" cfgkey 2>&1); has "and nothing counts an attempt until it is fixed" "$out" "settings would be ignored"
+rm -f "$K/factory.local.toml"
+
+# ---------------------------------------------------------------- scores
+SP="$K/.claude/skills/retro/scripts/score.py"; RR="$K/scorers/review-rigor.md"
+out=$(python3 "$SP" record "$RR" demo rigorous "row 4: fixed in abc123"); has "a rubric's label is recorded" "$out" "SCORED Reviews catch what verification would: rigorous (1, pass: yes)"
+out=$(python3 "$SP" record "$RR" demo great "fine" 2>&1); is "a label the rubric lacks is refused" "$?" 1; has "with the labels it offers" "$out" "rigorous, unproven-deferral, finding-escaped"
+out=$(python3 "$SP" record "$RR" demo rigorous "  " 2>&1); has "a score without evidence is refused" "$out" "needs its evidence"
+python3 "$SP" record "$RR" other finding-escaped "#19 was raised in the #7 review" >/dev/null
+is "rows are kept with a header" "$(wc -l < "$K/learnings/scores.tsv" | tr -d ' ')" 3
+has "a failing grade is marked" "$(tail -1 "$K/learnings/scores.tsv")" "	0	no	#19 was raised"
+has "the trend gives the pass rate across products" "$(python3 "$SP" trend)" "Reviews catch what verification would [build]: 1/2 pass; recent: demo=rigorous, other=finding-escaped"
+
 echo "scripts: $pass pass, $fail fail"
 [ "$fail" = 0 ]

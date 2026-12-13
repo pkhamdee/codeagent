@@ -11,14 +11,15 @@ frame ─► ⏸ brief PR ─► spec ─► ⏸ spec PR ─► security ─► 
 
 - `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoint pull requests, release mode and hotfix mode, and its scripts (`provision`, `branch`, `gate`, `land`, `checkpoint`, `release`, `forward-port`, and the brakes `attempt`, `lock`, `timer`). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
 - `.claude/skills/platform/` is production: Flux on Rancher Desktop synced from the private fleet repo (`factory.toml` `fleet_repo`), a registry in the cluster, and its scripts (`bootstrap`, `onboard`, `promote`, `watch`, `bot`).
-- `tests/` holds the factory's own tests: `bash tests/run.sh` and `python3 tests/guard_test.py`. Run both after changing a script or the guard; CI does.
+- `tests/` holds the factory's own tests: `bash tests/run.sh` (it also runs `tests/contract_test.py`, which checks that the conductor's stage table, `gate.sh`, the skills, the seats, the guard, the settings and `docs/SKILL-MAP.md` agree) and `python3 tests/guard_test.py`. Run both after changing a script or the guard; CI does.
 - `.claude/skills/` also holds one skill per stage and the discipline skills they use. Most are blended from `vendor/`; `docs/SKILL-MAP.md` says what came from where.
-- `.claude/agents/`: `stage-runner` (runs one stage in a fresh context), and the seats `reviewer`, `cold-reader`, `adversary`, `security-architect`.
+- `.claude/agents/`: `stage-runner` (runs one stage in a fresh context), and the seats `reviewer`, `cold-reader`, `adversary`, `security-architect`, `scorer`.
 - `vendor/` is a verbatim copy of upstream skills. Read it, never edit it. `bin/sync-upstream` restores it to the commits pinned in `vendor/VERSIONS.md`.
 - Product clones live under `work_dir` (`~/repos/factory-work/<slug>/`). `<clone>/.factory/` is the product's pipeline record, committed: `idea.md`, `research.md`, `brief.md`, `spec.md`, `security-review.md`, `check.sh`, `VERIFY.md`, `evidence/`, `verify-report.md`, `RELEASE.md`, `decisions.tsv`. `<clone>/.factory/ledger` is the conductor's own note of where things stand, not committed.
 - Releases follow eshop-infra's tag-based workflow: `release/<major>.x` per major series, candidates `vX.Y.Z-rc.N` in QA, `vX.Y.Z` on the commit QA passed. Every fix on a release branch is forward-ported to `main` (`forward-port.sh`); `release.sh` refuses a candidate while one is missing.
 - Tickets are GitHub issues in the product's repo: one `factory:spec` parent, `factory:ticket` sub-issues with native blocked-by edges. A ticket is built on `issue/<n>-<slug>` and closed by the pull request that merges it.
-- `learnings/` holds what each finished product taught the factory, as proposals for you.
+- `learnings/` holds what each finished product taught the factory, as proposals for you, and `learnings/scores.tsv`, each product's grade against every rubric in `scorers/` (advisory: no gate reads them).
+- `factory.toml` declares every setting; `factory.local.toml` may set only those, or its own `x-` keys. The scripts refuse anything else, so a typo cannot leave a default in force.
 
 ## Rules for a factory run
 
