@@ -54,8 +54,10 @@ agent = call.get("agent_type") or ""
 confined = agent in FACTORY_AGENTS
 
 
-def deny(msg: str) -> None:
-    print(f"factory guard: {msg}", file=sys.stderr)
+def deny(msg: str, matched: str = "") -> None:
+    """Refuse, and say what matched, so a refusal can be diagnosed instead of guessed at."""
+    hit = f" [matched: {matched.strip()[:80]!r}]" if matched and matched.strip() else ""
+    print(f"factory guard: {msg}{hit}", file=sys.stderr)
     sys.exit(2)
 
 
@@ -136,8 +138,8 @@ always = [
     (r"\b(npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b", "package publish"),
 ]
 for pat, what in always:
-    if re.search(pat, cmd, re.I):
-        deny(f"{what} is never allowed here. Find another way, or stop and say why.")
+    if m := re.search(pat, cmd, re.I):
+        deny(f"{what} is never allowed here. Find another way, or stop and say why.", m.group(0))
 
 
 def statements(src: str) -> str:
@@ -163,7 +165,7 @@ def statements(src: str) -> str:
             out.append("<<<"); i += 3; continue
         elif c == "<" and (m := re.compile(r"<<-?[ \t]*(['\"]?)([\w-]+)\1").match(src, i)):
             line = src[start:src.find("\n", i)] if "\n" in src[i:] else src[start:]
-            d = re.search(r"(?:^|[;&|])\s*cat\s*>>?\s*[\"']?([^\s;&|<>\"'()]+\.md)[\"']?\s*<<-?\s*(['\"])[\w-]+\2\s*$", line)
+            d = re.search(r"(?:^|[;&|])\s*cat\s*>>?\s*[\"']?([^\s;&|<>\"'()]+\.(?:md|tsv|csv|txt|json|ya?ml|html|log))[\"']?\s*<<-?\s*(['\"])[\w-]+\2\s*$", line)
             run = d and re.search(rf"(?:\b(?:bash|sh|zsh|source)|(?:^|[\s;&|])\.)\s+(?:-\S+\s+)*\S*{re.escape(os.path.basename(d.group(1)))}", src)
             docs.append((m.group(2), bool(d) and not run)); out.append(m.group(0)); i = m.end(); continue
         elif c == "\n":
@@ -178,36 +180,70 @@ def statements(src: str) -> str:
     return "".join(out)
 
 
-SCRIPTS = r"\.claude/skills/(factory|platform)/scripts/(\w+)\.sh"
+EXECUTES = re.compile(r"(?:\b(?:bash|sh|zsh|dash|ksh|python3?|node|perl|ruby)\s+(?:-\S+\s+)*-c|\beval|\bssh\s+(?:-\S+\s+)*\S+|\bxargs(?:\s+-\S+)*|\bwatch(?:\s+-\S+)*)\s*$")
+
+
+def unquoted(src: str) -> str:
+    """The command without its quoted prose, for the rules that match command words. A quoted
+    string that runs stays in: the argument of `bash -c`, `eval`, `ssh host` and the like, and any
+    `$(...)` or backtick inside double quotes. Paths are not read from here: a quoted path is real."""
+    out, i = [], 0
+    for m in re.finditer(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", src):
+        out.append(src[i:m.start()])
+        s = m.group(0)
+        if EXECUTES.search(src[:m.start()]):
+            out.append(s[1:-1])
+        elif s[0] == '"':
+            out.append(" ".join(re.findall(r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$\{?\w+", s)) or "''")
+        else:
+            out.append("''")
+        i = m.end()
+    return "".join(out) + src[i:]
+
+
+SCRIPTS =r"\.claude/skills/(factory|platform)/scripts/(\w+)\.sh"
 # Running a script: at the start of a command, or after bash/sh/exec. Reading or grepping one is fine.
 RUNS = r"(?:^|[;&|(]\s*|\b(?:bash|sh|zsh|exec|source|\.)\s+)\S*" + SCRIPTS
 
 if confined:
     raw_cmd, cmd = cmd, statements(cmd)
-    bare = re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)   # without quoted text, so a message that mentions a flag is not the flag
-    if re.search(r"\bgit\b[^;&|]*(\s--no-verify\b|\bcommit\b[^;&|]*\s-[a-zA-Z]*n[a-zA-Z]*\b)", bare) or re.search(
-            r"\bgit\b[^;&|]*core\.hookspath[\"']?(\s*=|\s+(?![\"']?\.githooks\b)[\"']?[^\s;&|)>])|\bgit\b[^;&|]*--unset\S*\s+core\.hookspath", cmd, re.I):
-        deny("the product's git hooks (its secret scan) are never skipped. Fix what the hook reports.")
+    bare = unquoted(cmd)   # command words only: a message or a decision row that mentions a command is not the command
+    if m := (re.search(r"\bgit\b[^;&|]*(\s--no-verify\b|\bcommit\b[^;&|]*\s-[a-zA-Z]*n[a-zA-Z]*\b)", bare) or re.search(
+            r"\bgit\b[^;&|]*core\.hookspath[\"']?(\s*=|\s+(?![\"']?\.githooks\b)[\"']?[^\s;&|)>])|\bgit\b[^;&|]*--unset\S*\s+core\.hookspath", cmd, re.I)):
+        deny("the product's git hooks (its secret scan) are never skipped. Fix what the hook reports.", m.group(0))
     home = r"(?:~|\$HOME|\$\{HOME\}|/Users/[^/\s:\"']+|/home/[^/\s:\"']+|/root)"
     names = "|".join(re.escape(d) for d in SECRET_DIRS)
-    if re.search(rf"{home}[\"']?/({names})(?![\w-])|(?:^|[\s\"'=@<])\.(ssh|aws|kube|gnupg)/", cmd) or re.search(
-            r"\bkubectl\b[^;&|]*(\b(get|describe)\b[^;&|]*\ssecrets?\b|\bconfig\s+view\b[^;&|]*--raw)", cmd):
-        deny("a factory agent never reads credentials.")
+    if m := (re.search(rf"{home}[\"']?/({names})(?![\w-])|(?:^|[\s\"'=@<])\.(ssh|aws|kube|gnupg)/", cmd) or re.search(
+            r"\bkubectl\b[^;&|]*(\b(get|describe)\b[^;&|]*\ssecrets?\b|\bconfig\s+view\b[^;&|]*--raw)", bare)):
+        deny("a factory agent never reads credentials.", m.group(0))
     host = rf"[\"']?(?:/|{home}/?|/(?:Users|home|etc|var|private|root)/?|[^\s:,]*docker\.sock)[\"']?"
-    if re.search(rf"\bdocker\b[^;&|]*\s(--privileged\b|--(pid|ipc|userns|uts)[=\s]+host\b|--cap-add[=\s]+(ALL|SYS_ADMIN)\b"
-                 rf"|(-v|--volume)[=\s]*{host}:|--mount[=\s]+\S*(source|src)={host}(,|\s|$))", cmd):
-        deny("a container gets no access to the whole machine. Mount only the product clone.")
+    if m := re.search(rf"\bdocker\b[^;&|]*\s(--privileged\b|--(pid|ipc|userns|uts)[=\s]+host\b|--cap-add[=\s]+(ALL|SYS_ADMIN)\b"
+                      rf"|(-v|--volume)[=\s]*{host}:|--mount[=\s]+\S*(source|src)={host}(,|\s|$))", cmd):
+        deny("a container gets no access to the whole machine. Mount only the product clone.", m.group(0))
     for m in re.finditer(RUNS, cmd):
-        if m.group(2) not in ("gate", "checkpoint", "where", "risk", "sast"):   # each only reads, or checks
+        if m.group(2) not in ("gate", "checkpoint", "where", "risk", "sast", "manifests"):   # each only reads, or checks
             deny(f"{m.group(2)}.sh belongs to the conductor. Commit on your branch and hand back; "
-                 "the conductor lands, releases, and promotes.")
+                 "the conductor lands, releases, and promotes.", m.group(0))
+    # A clean environment that keeps the real HOME, or that runs gh or git, lets gh fall back to the
+    # human's stored credentials instead of the factory's identity. One without them is a test.
+    for m in re.finditer(r"\benv\s+(?:-\S+\s+)*-i\b[^;&|]*", bare):
+        if re.search(r"\bHOME=(?!/tmp/|/private/tmp/|\$TMPDIR|\$\{TMPDIR|" + re.escape(str(WORK)) + r"/)|\b(gh|git)\b", m.group(0)):
+            deny("handling GitHub tokens or credentials is not a factory agent's job. A clean environment "
+                 "for a test may set HOME only to a temp dir or the product clone, and may not run gh or git.", m.group(0))
+    # Paths are read from the full text (a quoted path is real); command words from the text without quoted prose.
+    paths = [
+        (r"bot-token|\.config/gh\b", "handling GitHub tokens or credentials"),
+        (r"(>>?|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btruncate\b|\bdd\b)[^;&|]*(\.claude/|factory\.toml|\.factory/ledger|\.factory/lock)",
+         "writing the factory's own files (skills, hooks, settings, ledger)"),
+    ]
+    for pat, what in paths:
+        if m := re.search(pat, cmd, re.I):
+            deny(f"{what} is not a factory agent's job. Commit on your branch and hand back to the conductor.", m.group(0))
     rules = [
         (GITPUSH, "git push"),
         (r"\bgh\s+pr\s+(comment|review)\b", "commenting on or reviewing a pull request (that is how the human answers a checkpoint)"),
-        (r"\b(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)\b|\bgh\s+auth\b|\benv\s+-[iu]\b|\bsecurity\s+find-|bot-token|\.config/gh\b|\bgit\s+credential\b",
+        (r"\b(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)\b|\bgh\s+auth\b|\bsecurity\s+find-|\bgit\s+credential\b",
          "handling GitHub tokens or credentials"),
-        (r"(>>?|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btruncate\b|\bdd\b)[^;&|]*(\.claude/|factory\.toml|\.factory/ledger|\.factory/lock)",
-         "writing the factory's own files (skills, hooks, settings, ledger)"),
         (r"\bgit\s+tag\b(?!\s+(-l|--list|--points-at|--contains)\b)", "creating or moving a tag"),
         (r"\bgit\s+remote\s+(add|remove|rm|set-url|rename)\b", "changing remotes"),
         (r"\bgh\s+pr\s+(create|merge|close|reopen|ready|edit|review)\b", "opening, editing, or merging a pull request"),
@@ -223,10 +259,10 @@ if confined:
         (r"\b(vercel|netlify|flyctl|fly|wrangler|firebase|railway|heroku)\b[^;&|]*\b(deploy|publish|--prod|up)\b", "deploying"),
     ]
     for pat, what in rules:
-        if re.search(pat, cmd, re.I):
-            deny(f"{what} is not a factory agent's job. Commit on your branch and hand back to the conductor.")
+        if m := re.search(pat, bare, re.I):
+            deny(f"{what} is not a factory agent's job. Commit on your branch and hand back to the conductor.", m.group(0))
     # What an agent writes on GitHub carries the marker, so the human can tell it was the factory.
-    if re.search(r"\bgh\s+issue\s+(create|comment|edit)\b", cmd) and re.search(r"--body(-file)?\b|\s-[bF]\s", cmd):
+    if re.search(r"\bgh\s+issue\s+(create|comment|edit)\b", bare) and re.search(r"--body(-file)?\b|\s-[bF]\s", cmd):
         text = raw_cmd
         m = re.search(r"(?:--body-file|-F)[\s=]+[\"']?([^\s\"';&|]+)", cmd)
         if m and m.group(1) != "-":
@@ -237,7 +273,7 @@ if confined:
         if MARK not in text:
             deny(f"start every issue body and comment you write with '{MARK}:' so the human can tell it was the factory, not them.")
     # GitHub: only the factory's product repositories, always named with -R.
-    if re.search(r"\bgh\s+(issue|pr|run|api|release|repo|search|label|workflow)\b", cmd):
+    if re.search(r"\bgh\s+(issue|pr|run|api|release|repo|search|label|workflow)\b", bare):
         allowed = product_repos()
         named = [next(g for g in m.groups() if g).lower() for m in re.finditer(
             r"(?:-R|--repo)[\s=]+[\"']?([\w.-]+/[\w.-]+)|\brepos/([\w.-]+/[\w.-]+)|\bgh\s+repo\s+(?:clone|view)\s+[\"']?([\w.-]+/[\w.-]+)", cmd)]

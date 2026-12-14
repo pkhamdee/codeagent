@@ -59,14 +59,17 @@ checks_intact() {
           echo "$p" | grep -qE "$TESTS" && printf '%s\n' "$c" | grep -qE "$SKIPS" && echo "$p"
         done
   } | sort -u > "$fd/out/checks.$$"
+  # Every commit that touches such a file must be a check change of its own: judging only the last
+  # one let a weakening in a mixed commit pass behind a later, explained one.
   while IFS= read -r p; do
-    c=$(git -C "$clone" log -1 --no-merges --format=%H "$from..HEAD" -- "$p")
-    other=$(git -C "$clone" -c core.quotepath=off diff-tree --root --no-commit-id --name-only -r "$c" \
-      | grep -vE "$CHECKS|$TESTS|^\.factory/(reviews/|evidence/|decisions\.tsv$)" | head -1)
-    if [ -n "$other" ] || ! git -C "$clone" log -1 --format=%B "$c" | grep -qE '^Check-change: .{15,}'; then
-      rm -f "$fd/out/checks.$$"
-      fail "$p: the branch changes, deletes or skips this, which weakens a check unless the check was wrong. Undo it and fix the product. If the check really is wrong, undo it, then change it again in a commit that touches only checks and tests, with a line 'Check-change: <what was wrong with it>' in the message."
-    fi
+    for c in $(git -C "$clone" log --no-merges --format=%H "$from..HEAD" -- "$p"); do
+      other=$(git -C "$clone" -c core.quotepath=off diff-tree --root --no-commit-id --name-only -r "$c" \
+        | grep -vE "$CHECKS|$TESTS|^\.factory/(reviews/|evidence/|decisions\.tsv$)" | head -1)
+      if [ -n "$other" ] || ! git -C "$clone" log -1 --format=%B "$c" | grep -qE '^Check-change: .{15,}'; then
+        rm -f "$fd/out/checks.$$"
+        fail "$p: commit ${c:0:7} changes, deletes or skips this, which weakens a check unless the check was wrong. Undo it and fix the product. If the check really is wrong, change it in a commit that touches only checks and tests, with a line 'Check-change: <what was wrong with it>' in the message. Every commit on the branch that touches it must be such a commit: rewrite the branch so the mixed commit no longer touches it."
+      fi
+    done
   done < "$fd/out/checks.$$"
   rm -f "$fd/out/checks.$$"
 }
@@ -142,9 +145,22 @@ spec)
   committed; changed .factory/spec.md; changed .factory/spec-review.md ;;
 security)
   need_sections "$fd/security-review.md" "Threat model" "Attack surface" "Findings" "Mandatory controls"
-  grep -qE '^Verdict:[[:space:]]*(CLEAR|CRITICAL)[[:space:]]*$' "$fd/security-review.md" \
-    || fail "security-review.md needs a line 'Verdict: CLEAR' or 'Verdict: CRITICAL'"
-  committed; changed .factory/security-review.md ;;
+  sr="$fd/security-review.md"
+  verdict=$(sed -nE 's/^Verdict:[[:space:]]*(CLEAR|CRITICAL)[[:space:]]*$/\1/p' "$sr" | head -1)
+  [ -n "$verdict" ] || fail "security-review.md needs a line 'Verdict: CLEAR' or 'Verdict: CRITICAL'"
+  # The verdict must agree with the findings: it decides whether the human is asked to accept a risk.
+  has() { section "$sr" "$1" | grep -vE '^[[:space:]]*$|^[[:space:]]*_?(none|no [a-z ]+ findings?)\.?_?[[:space:]]*$' -i | grep -q .; }
+  crit=0; has "Critical" && crit=1
+  imp=0; has "Important" && imp=1
+  [ "$verdict" = CLEAR ] && [ $crit = 1 ] && fail "the Critical section has a finding, so the verdict must be 'Verdict: CRITICAL', not CLEAR (write 'None.' under Critical when there is none)"
+  [ "$verdict" = CRITICAL ] && [ $crit = 0 ] && fail "the verdict is CRITICAL but the Critical section has no finding"
+  req=$(section "$sr" "Mandatory controls" | grep -cE '^[[:space:]]*- \[ \] required' || true)
+  opt=$(section "$sr" "Mandatory controls" | grep -cE '^[[:space:]]*- \[ \] optional' || true)
+  if [ $((crit + imp)) -gt 0 ] && [ "$req" = 0 ] && ! grep -qE '^No required controls \(.{15,}\)' "$sr"; then
+    fail "there are Critical or Important findings but no '- [ ] required:' control under Mandatory controls, so no ticket would build a fix. Add the controls, or write 'No required controls (<why>)'."
+  fi
+  committed; changed .factory/security-review.md
+  echo "REQUIRED $req OPTIONAL $opt" ;;
 tickets)
   spec=$(open_spec); [ -n "$spec" ] || fail "no open issue labelled factory:spec"
   made="$fd/out/tickets.txt"
@@ -198,6 +214,20 @@ $scan_out"
     grep -qE "^Risk:[[:space:]]*($ok)[[:space:]]*\$" "$rr" \
       || fail "the change is RISK $level ($why), but .factory/reviews/issue-$ticket-risk.md does not say 'Risk: $level'. Have $seat look at it for that level."
   fi
+  # The security review outranks the spec and the ticket: departing from a required control is the
+  # human's call (CLAUDE.md rule 2), made at a checkpoint and passed on as Human direction.
+  since=$(git -C "$clone" merge-base "origin/${base:-$(default_branch "$clone")}" HEAD) || fail "cannot compare the branch with its base"
+  overrides=$(git -C "$clone" diff "$since" HEAD -- .factory/decisions.tsv | sed -n 's/^+//p' | grep -v '^++' \
+    | awk -F'\t' '$6 == "against-control" && $4 !~ /Human direction/ {print "  " $3}')
+  [ -z "$overrides" ] || fail "a ruling goes against a required security control, which is a stop, not a ruling. Hand back and let the human decide; a run may log it only with the human's words ('Human direction: ...') in its why:
+$overrides"
+  # A ticket that edits deploy/ changes what reaches the cluster: it stays inside the product's namespaces.
+  if [ -d "$clone/deploy/overlays" ]; then
+    for env in dev qa prod; do
+      [ -d "$clone/deploy/overlays/$env" ] || continue
+      m=$(bash "$(dirname "$0")/manifests.sh" "$clone" "$env" HEAD 2>&1) || fail "deploy/overlays/$env: $(echo "$m" | head -8)"
+    done
+  fi
   check_green
   echo "RISK $level" ;;
 verify)
@@ -235,6 +265,8 @@ deploy)
     awk '/^kind: Ingress$/{i=1} /^---$/{i=0} i && /^[[:space:]]*- host: /{f=1} END{exit !f}' /tmp/factory-$$-$env.yaml \
       || fail "deploy/overlays/$env needs an Ingress whose first rule has a host (the platform sets the real hostname at promotion)"
     rm -f /tmp/factory-$$-$env.yaml
+    # What it applies stays in its namespace, and its pods carry the hardening baseline.
+    m=$(bash "$(dirname "$0")/manifests.sh" "$clone" "$env" HEAD --baseline 2>&1) || fail "deploy/overlays/$env: $(echo "$m" | head -8)"
   done
   grep -qE '^## Rollback' "$clone/docs/deployment.md" || fail "docs/deployment.md needs a '## Rollback' section"
   committed; check_green ;;
@@ -258,6 +290,11 @@ ship)
     echo "$attention" | grep -qE "#$n([^0-9]|\$)" || unnamed="$unnamed #$n"
   done
   [ -z "$unnamed" ] || fail "RELEASE.md's Attention section does not name the high-risk ticket(s)$unnamed. Name each, with what made it high-risk (its .factory/reviews/issue-<n>-risk.md) and what the adversary tried."
+  # Every required security control the product does not meet, by the human's direction, is named too.
+  unnamed=$(awk -F'\t' '$6 == "against-control" {print substr($3, 1, 40)}' "$fd/decisions.tsv" 2>/dev/null \
+    | while IFS= read -r d; do echo "$attention" | grep -qF "$d" || echo "  $d"; done)
+  [ -z "$unnamed" ] || fail "RELEASE.md's Attention section does not name the ruling(s) against a required security control (result against-control in decisions.tsv). Quote each decision, with the human's direction:
+$unnamed"
   # Every finding the scanner makes in the whole repo, old code included, is in front of the human.
   if ! scan all; then
     unnamed=$(echo "$scan_out" | while read -r _ _ _ at _; do at=${at%:}; echo "$attention" | grep -qF "$at" || echo "  $at"; done)
@@ -271,4 +308,8 @@ $scan_out"
 *) die "unknown stage: $stage" ;;
 esac
 rm -f "$failed"
+# The commit this gate passed. land.sh lands exactly this commit or nothing.
+head=$(git -C "$clone" rev-parse HEAD)
+mkdir -p "$fd/out"; echo "$head" > "$fd/out/gated.$(echo "$branch" | tr '/' '_')"
+echo "HEAD $head"
 echo "PASS $stage"

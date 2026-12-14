@@ -28,6 +28,7 @@ The helper stamps the time, writes the header on first use, and strips tabs and 
 - The first row of every run, phase `start`, naming the stage and attempt.
 - A fork, and which way you went.
 - A ruling: something the idea, spec, or ticket left open that you decided. Write the why as `Ruling: <what> because <why>. If wrong: <what it costs>`.
+- A departure from a required control in `.factory/security-review.md`. You may not rule this yourself: it is a stop. Log it only once the human has directed it, with result `against-control` and their words in the why (`Human direction: <verbatim>`). The build gate refuses the row without them, and the ship gate makes the release note's Attention quote it.
 - A unit finished, with its verification result.
 - A revert or a pivot, with what triggered it.
 - A check or gate you changed, and why it was wrong before.

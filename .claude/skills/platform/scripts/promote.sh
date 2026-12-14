@@ -52,6 +52,9 @@ case "$env" in
 esac
 git -C "$clone" fetch -q --tags origin
 sha=$(git -C "$clone" rev-parse "$target^{commit}") || die "cannot resolve $target"
+# Flux applies these with the cluster's rights: nothing outside the product's namespace gets pinned.
+m=$(bash "$(dirname "$0")/../../factory/scripts/manifests.sh" "$clone" "$env" "$sha" 2>&1) \
+  || { echo "$m"; echo "FAILED $env $target"; exit 1; }
 url=$(app_url "$slug" "$env")
 fleet_lock
 git -C "$FC" fetch -q origin; git -C "$FC" checkout -q main 2>/dev/null; git -C "$FC" reset -q --hard origin/main

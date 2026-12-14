@@ -33,7 +33,9 @@ if [ "$mode" = diff ]; then
     || cant "cannot find where the branch left origin/${base:-$(default_branch "$clone")}"
   args+=(--baseline-commit "$from")
 fi
-for x in .factory tests test __tests__ spec specs e2e '*.test.*' '*.spec.*' 'test_*' '*_test.*'; do args+=(--exclude "$x"); done
+# .factory/ holds records, and also scripts an agent wrote that run on this machine (check.sh, the
+# verify harness): those are scanned. Only the records and outputs are left out.
+for x in .factory/evidence .factory/reviews .factory/out tests test __tests__ spec specs e2e '*.test.*' '*.spec.*' 'test_*' '*_test.*'; do args+=(--exclude "$x"); done
 
 mins=$(cfg sast_timeout_min 10)
 out=$(DOCKER_HOST=$(docker_host) perl -e 'alarm shift; exec @ARGV' "$((mins * 60))" \

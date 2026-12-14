@@ -150,7 +150,31 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", "cat > x.md <<'E' | sh\ngit push\nE", 2),
     ("stage-runner", "Bash", "bash <<'E'\ngit push\nE", 2),
     ("stage-runner", "Bash", "cat > .claude/skills/x/SKILL.md <<'E'\ntext\nE", 2),
-    ("stage-runner", "Bash", "env -i PORT=0 node server.js", 2),
+    # a clean environment is a test unless it keeps the real HOME or runs gh/git (the human's credentials)
+    ("stage-runner", "Bash", "env -i PORT=0 node server.js", 0),
+    ("stage-runner", "Bash", "env -i PATH=/usr/bin PORT=abc python3 -m app", 0),
+    ("stage-runner", "Bash", "env -i HOME=/tmp/h PATH=$PATH python3 -m app", 0),
+    ("stage-runner", "Bash", f"env -i HOME={HOME} PATH=$PATH python3 x.py", 2),
+    ("stage-runner", "Bash", "env -i HOME=$HOME python3 x.py", 2),
+    ("stage-runner", "Bash", "env -i PATH=$PATH gh issue list -R o/x", 2),
+    ("stage-runner", "Bash", "env -u GH_TOKEN gh issue list -R o/x", 2),
+    # quoted prose is not the command it mentions (bangkok-weather #10, retro, ship, verify)
+    ("stage-runner", "Bash", "printf '%s\\n' 'reviewer refused: env -i HOME=/root gh auth status' >> .factory/decisions.tsv", 0),
+    ("stage-runner", "Bash", "python3 score.py record s.md p label \"evidence: the note says run gh release create and gh repo edit\"", 0),
+    ("stage-runner", "Bash", "printf '%s\\n' 'parked: cleanup used pkill, not run' >> .factory/decisions.tsv", 0),
+    ("stage-runner", "Bash", "git commit -qm 'mention GH_TOKEN and git push in a message'", 0),
+    ("stage-runner", "Bash", "cat > .factory/brief.txt <<'E'\nnever use pkill or kubectl apply\nE", 0),
+    ("stage-runner", "Bash", "cat > notes.tsv <<'E'\ngit push\nE\nbash notes.tsv", 2),
+    # ... but a quoted string that runs is still read
+    ("stage-runner", "Bash", "bash -c 'git push origin b'", 2),
+    ("stage-runner", "Bash", "sh -c \"kubectl apply -f x.yaml\"", 2),
+    ("stage-runner", "Bash", "eval 'gh pr merge 3 -R o/x'", 2),
+    ("stage-runner", "Bash", "echo \"$(git push origin b)\"", 2),
+    ("stage-runner", "Bash", "echo \"token: $GH_TOKEN\"", 2),
+    ("stage-runner", "Bash", "xargs -n1 'pkill'", 2),
+    ("stage-runner", "Bash", "cat 'bot-token'", 2),                                         # a quoted path is real
+    ("stage-runner", "Bash", "echo x > \".claude/settings.json\"", 2),
+    ("stage-runner", "Bash", "pkill -f node", 2),
 ]
 bad = 0
 for agent, tool, arg, want in CASES:
