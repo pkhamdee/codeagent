@@ -35,6 +35,9 @@ case "$cmd" in
   end)   key=${3:?usage: metrics.sh <clone> end <key> <outcome> [tokens] [tool_uses]}
          outcome=${4:?usage: metrics.sh <clone> end <key> pass|fail|timeout [tokens] [tool_uses]}
          case "$outcome" in pass|fail|timeout) ;; *) die "outcome must be pass, fail, or timeout: $outcome" ;; esac
+         # A runner's usage arrives with its finished notification. Only a timeout has none.
+         [ "$outcome" = timeout ] || { [ -n "${5:-}" ] && [ "${5:-}" != - ]; } \
+           || die "give the runner's tokens and tool uses (the Agent result's subagent_tokens and tool_uses). Wait for its finished notification; only a timeout records none"
          tokens=$(num "${5:-}") || exit 1; tools=$(num "${6:-}") || exit 1
          now=$(date +%s); start=$(ledger "$clone" get "metrics.start.$key" || true); mins=-
          if [ -n "$start" ]; then mins=$(awk -v s="$start" -v e="$now" 'BEGIN{printf "%.1f", (e-s)/60}')

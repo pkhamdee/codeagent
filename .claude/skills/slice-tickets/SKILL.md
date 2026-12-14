@@ -43,7 +43,7 @@ Give each ticket its blocking edges: only the tickets that truly gate it. Fewer 
 
 ## 4. Pin what the spec implies
 
-For each line under the spec's Review focus, add an acceptance criterion to the ticket that owns that code. For each `required` control in `.factory/security-review.md`, do the same, worded as a test can check it and marked `(security)`. If the human accepted a critical risk at the security checkpoint, the decision log says so; do not build a control for it. Every user story and every Done predicate must be owned by some ticket's criteria. The last ticket is the release polish the brief requires: the README quickstart, first-run and empty states, and the error messages a user will see.
+For each line under the spec's Review focus, add an acceptance criterion to the ticket that owns that code. For each `required` control in `.factory/security-review.md`, do the same, worded as a test can check it and marked `(security)`. If the human accepted a critical risk at the security checkpoint, the decision log says so; do not build a control for it. Advisories the human asked for (`/build <ids>`, in your Carried forward) become criteria like required controls. Write "per the human" in an issue only when quoting the human's recorded words verbatim; your own ruling is yours, logged as one. Every user story and every Done predicate must be owned by some ticket's criteria. The last ticket is the release polish the brief requires: the README quickstart, first-run and empty states, and the error messages a user will see.
 
 ## 5. Publish the issues
 

@@ -28,6 +28,9 @@ bot_token_file = "~/.config/codeagent/bot-token"
 max_attempts = 3
 # Verification may send the product back to build this many times.
 max_verify_cycles = 3
+# A ticket's review may go this many fix rounds after the first review; then the builder rules on
+# what is left. The review record says which round closed it (Round: <n>), and the gate checks it.
+max_fix_rounds = 3
 # A ticket that changes more lines than this outside tests and records is graded at least
 # medium risk by risk.sh, so a second fresh reviewer looks at it before it merges.
 risk_large_diff = 400

@@ -55,6 +55,8 @@ For each `INCONCLUSIVE`, file a ticket that makes it verifiable (a missing fixtu
 
 Polish that the brief does not require is not a ticket. Write it under Notes for the human.
 
+A surviving finding that does not break the brief's intent may be ruled instead of ticketed, never just noted: log the ruling (`Ruling: <why it ships as is>. If wrong: <cost>`) and put `Ruled: row <r>` under its heading. The ship stage must name every ruled row in the release note's Attention, so the human sees it before production. A proof must be replayable: commit the script or input under `.factory/evidence/verify/` and cite that path, never `/tmp`. The gate refuses a finding with neither line, and a temp path.
+
 ## 6. Record the walkthrough
 
 Only when the verdict will be VERIFIED. At checkpoint 4 the human decides whether this goes to production, and a recording of it working is quicker to trust than a report. Walk each done predicate once more on dev, as a user, while recording. A predicate about a local-only behavior is walked on your clone; say so in its section.
@@ -94,7 +96,9 @@ Commit: <sha verified>
 Counts, and a row for every story not verified.
 
 ## Interrogation
-Findings that survived, with the command and output. Count of dropped findings and why.
+One `### <finding>` per finding that survived, with the command and output, and one of:
+`Ticket: #<n>` (the issue you filed) or `Ruled: row <r>` (its ruling in decisions.tsv, row 1 being the first after the header).
+Then the count of dropped findings and why.
 
 ## Tickets filed
 ## Notes for the human
@@ -102,7 +106,7 @@ Findings that survived, with the command and output. Count of dropped findings a
 
 The `Verdict:` line is exactly one of `Verdict: VERIFIED`, `Verdict: NOT VERIFIED`, `Verdict: INCONCLUSIVE`, on a line of its own. The conductor parses it.
 
-- `VERIFIED` only when every predicate is verified, no surviving finding breaks the brief's intent, and no `factory:ticket` issue is open.
+- `VERIFIED` only when every predicate is verified, every surviving finding is ticketed and fixed, or ruled because it does not break the brief's intent, and no `factory:ticket` issue is open.
 - Otherwise the worst verdict present. The conductor sends the product back to build and runs this stage again afterward.
 
 Never relax a predicate to reach `VERIFIED`. If a predicate is wrong or cannot be met as written, say so in the report, keep the verdict honest, and file a ticket that states the conflict.
