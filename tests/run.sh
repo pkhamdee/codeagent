@@ -165,6 +165,11 @@ has "CLEAR with a Critical finding is refused" "$(sec CLEAR 'C1. remote code exe
 has "CRITICAL with no Critical finding is refused" "$(sec CRITICAL 'None.' 'I1. a gap' "$REQ")" "no finding"
 has "findings with no required control are refused" "$(sec CLEAR 'None.' 'I1. a gap' 'None.')" "no '- [ ] required:' control"
 has "unless the review says why" "$(sec CLEAR 'None.' 'I1. a gap' 'No required controls (the platform covers every finding here)')" "PASS security"
+# The skill groups controls; bangkok-weather-lite's review put each group under a ### heading.
+has "controls under ### group headings count" "$(sec CLEAR 'None.' 'I1. a gap' "### Input validation
+- [ ] required: input is 1 to 100 characters
+### Deployment and headers
+- [ ] required: a CSP header")" "REQUIRED 2 OPTIONAL 0"
 
 # ---------------------------------------------------------------- gates: build
 C=$(newrepo build); R=tester/build

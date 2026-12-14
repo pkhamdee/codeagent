@@ -22,8 +22,15 @@ need_sections() {
   for h in "$@"; do grep -qiE "^#+[[:space:]]*${h}[[:space:]]*\$" "$f" || missing="$missing, $h"; done
   [ -z "$missing" ] || fail "$(basename "$f") is missing section(s): ${missing#, }"
 }
-# section <file> <heading>: the body under a heading, up to the next heading.
-section() { awk -v h="$2" 'tolower($0) ~ "^#+[ \t]*" tolower(h) {on=1; next} /^#/ {on=0} on' "$1"; }
+# section <file> <heading>: the body under a heading, up to the next heading of the same or a
+# higher level, so its subheadings (### groups under ## Mandatory controls) stay inside it.
+section() {
+  awk -v h="$2" '
+    /^#+[ \t]/ { match($0, /^#+/); lvl = RLENGTH
+      if (on && lvl <= lev) on = 0
+      if (!on && tolower($0) ~ "^#+[ \t]*" tolower(h)) { on = 1; lev = lvl; next } }
+    on' "$1"
+}
 # changed <path>: the stage rewrote this file on its branch. A stale file from an earlier idea
 # or an earlier cycle must not pass for this run's work.
 changed() {
