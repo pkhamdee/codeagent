@@ -51,6 +51,8 @@ deploy/overlays/prod/   kustomization.yaml, namespace.yaml
 
 Check every overlay builds: `kubectl kustomize deploy/overlays/<env>`.
 
+Flux applies a product's manifests with the cluster's own rights, so the gate holds them to what a product may own: `bash .claude/skills/factory/scripts/manifests.sh <clone> <env> HEAD --baseline` for each environment. It refuses any kind outside its list (no ClusterRole, ClusterRoleBinding, CRD, webhook), any object outside `<slug>-<env>`, any Namespace but that one, and host access (hostNetwork, hostPID, hostIPC, hostPath, privileged, dangerous capabilities). `--baseline` also wants, on every pod: `automountServiceAccountToken: false` unless the app calls the Kubernetes API, `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, cpu and memory limits, and a NetworkPolicy in each environment. `promote.sh` runs the same confinement check again before anything reaches the fleet.
+
 ## 4. Smoke test
 
 `deploy/smoke.sh <base-url>`, executable, exits 0 only when the deployed product works for a user:

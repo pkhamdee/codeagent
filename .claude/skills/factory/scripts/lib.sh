@@ -328,10 +328,10 @@ wait_checks() {
 # merge is the approval; it prints the PR number once CI is green. A checkpoint PR is never
 # merged by the factory, with or without the flag.
 land() {
-  local clone=$1 branch=$2 title=$3 body=$4 mode="" base="" method="" repo main pr url err
+  local clone=$1 branch=$2 title=$3 body=$4 mode="" base="" method="" gated="" repo main pr url err tip=""
   shift 4
   while [ $# -gt 0 ]; do
-    case "$1" in --checkpoint) mode=--checkpoint; shift ;; --base) base=$2; shift 2 ;; --method) method=$2; shift 2 ;; *) echo "land: unknown argument $1"; return 1 ;; esac
+    case "$1" in --checkpoint) mode=--checkpoint; shift ;; --base) base=$2; shift 2 ;; --method) method=$2; shift 2 ;; --gated) gated=1; shift ;; *) echo "land: unknown argument $1"; return 1 ;; esac
   done
   repo=$(repo_of "$clone"); main=$(default_branch "$clone"); base=${base:-$main}
   git -C "$clone" fetch -q --prune origin
@@ -339,8 +339,17 @@ land() {
     [ "$mode" = --checkpoint ] && { echo "nothing to review: $branch has no commits that are not on $base"; return 1; }
     info "nothing to land on $branch"; return 0
   fi
+  # --gated (land.sh): merge only the exact commit the gate passed. A runner that kept working after
+  # its hand-back, or a rebase onto the remote, makes code no gate has seen.
+  if [ -n "$gated" ]; then
+    local rec="$clone/.factory/out/gated.$(echo "$branch" | tr '/' '_')"
+    tip=$(git -C "$clone" rev-parse "$branch")
+    [ -f "$rec" ] || { echo "no gate has passed $branch: run gate.sh first"; return 1; }
+    [ "$(cat "$rec")" = "$tip" ] || { echo "$branch moved after its gate passed (gated $(cut -c1-12 "$rec"), now ${tip:0:12}): run the gate again"; return 1; }
+  fi
   # Never force: the remote branch may hold the human's own commits (a checkpoint they edited).
   if ! git_net -C "$clone" push -q -u origin "$branch" 2>/dev/null; then
+    [ -n "$gated" ] && { echo "push of $branch failed: the remote branch has commits the gate never saw. Pull them, run the gate again, then land"; return 1; }
     if ! { git -C "$clone" pull -q --rebase origin "$branch" 2>/dev/null && git_net -C "$clone" push -q -u origin "$branch"; }; then
       git -C "$clone" rebase --abort 2>/dev/null
       echo "push of $branch failed: the remote branch has commits that do not rebase cleanly under yours"; return 1
@@ -365,7 +374,7 @@ land() {
   if gh pr view "$pr" -R "$repo" --json labels --jq '.labels[].name' | grep -qx factory:checkpoint; then
     echo "pull request #$pr is a checkpoint: only the human merges it"; return 1
   fi
-  if ! err=$(gh pr merge "$pr" -R "$repo" "--${method:-$(cfg merge_method squash)}" --delete-branch 2>&1); then
+  if ! err=$(gh pr merge "$pr" -R "$repo" "--${method:-$(cfg merge_method squash)}" --delete-branch ${tip:+--match-head-commit "$tip"} 2>&1); then
     if [ "$(gh pr view "$pr" -R "$repo" --json state --jq .state)" != MERGED ]; then
       echo "merging pull request #$pr failed: $(echo "$err" | tail -3)"
       echo "If it needs a code owner's review, it changes a file only the human approves (brief, spec, security review, prod pin)."

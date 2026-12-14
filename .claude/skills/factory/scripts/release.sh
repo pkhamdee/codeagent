@@ -41,6 +41,15 @@ $(unported "$clone" "$rb" | while read -r c; do git -C "$clone" log -1 --format=
   echo "$tag" ;;
 candidate)
   [ -z "$(git -C "$clone" tag -l "v$version")" ] || die "v$version is already released. Cut the next version."
+  # A candidate is what verify proved. Since the VERIFIED commit, only docs and records may change.
+  report=$(git -C "$clone" show "origin/$main:.factory/verify-report.md" 2>/dev/null) \
+    || die "main has no .factory/verify-report.md: verify the product before cutting a candidate"
+  echo "$report" | grep -qE '^Verdict:[[:space:]]*VERIFIED[[:space:]]*$' || die "the verify report on main is not VERIFIED"
+  vc=$(echo "$report" | sed -nE 's/^Commit:[[:space:]]*([0-9a-f]{7,40}).*/\1/p' | head -1)
+  [ -n "$vc" ] && git -C "$clone" rev-parse -q --verify "$vc^{commit}" >/dev/null \
+    || die "the verify report has no 'Commit: <sha>' line naming the commit it verified"
+  drift=$(git -C "$clone" diff --name-only "$vc" "origin/$main" | grep -vE '^(README\.md|CHANGELOG\.md|LICENSE|docs/|\.factory/)' || true)
+  [ -z "$drift" ] || die "main changed product files since verify proved ${vc:0:12}: $(echo "$drift" | head -5 | tr '\n' ' '). Promote dev and verify again first."
   tag=$(next_rc)
   if git -C "$clone" rev-parse -q --verify "refs/remotes/origin/$rb" >/dev/null; then
     [ -n "$(unported "$clone" "$rb")" ] && die "$rb has commits that are not on $main, so merging main would drop them. Forward-port them first (forward-port.sh):
@@ -71,9 +80,16 @@ final)
   fi
   git_net -C "$clone" push -q origin "refs/tags/$tag"
   if ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
-    notes="$clone/.factory/RELEASE.md"
-    title=$(head -1 "$notes" | sed 's/^#* *//')
+    # RELEASE.md was written for the human before QA ran. The published notes say what is now true
+    # (which candidate, that QA passed it) and leave out the sections about environments and approval.
+    src="$clone/.factory/RELEASE.md"; notes=$(mktemp)
+    title=$(head -1 "$src" | sed 's/^#* *//')
+    { echo "_Released from \`$approved\` (\`${rcsha:0:12}\`), the candidate that passed its QA smoke test and was approved for production. The Attention section below was written before QA ran._"
+      echo
+      sed 1d "$src" | awk 'tolower($0) ~ /^## *(environments|left for you)/ {skip=1; next} /^## / {skip=0} !skip'
+    } > "$notes"
     gh release create "$tag" -R "$repo" --verify-tag --prerelease --title "$title" --notes-file "$notes" >/dev/null
+    rm -f "$notes"
   fi
   assets=$(find "$clone/.factory/out/assets" -type f 2>/dev/null || true)
   [ -n "$assets" ] && echo "$assets" | tr '\n' '\0' | xargs -0 gh release upload "$tag" -R "$repo" --clobber >/dev/null

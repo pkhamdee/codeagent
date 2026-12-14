@@ -47,6 +47,7 @@ newrepo() { # newrepo <name>: a "GitHub" repo tester/<name> with one commit on m
   echo "$c"
 }
 commit() { git -C "$1" add -A && git -C "$1" commit -qm "$2"; }
+gated() { mkdir -p "$1/.factory/out"; git -C "$1" rev-parse "$2" > "$1/.factory/out/gated.$(echo "$2" | tr '/' '_')"; }   # as gate.sh records a pass
 body=$(mktemp); echo "body" > "$body"
 . "$F/lib.sh"
 is "the machine's own settings do not reach the tests" "$APP_DOMAIN|$TLS_RESOLVER|$(work_dir)" "localhost||$HOME/repos/factory-work"
@@ -65,6 +66,10 @@ hasnt "carry keeps other stages' facts out" "$(carry "$C" ship)" "five controls"
 # ---------------------------------------------------------------- land
 C=$(newrepo land); R=tester/land
 bash "$F/branch.sh" "$C" factory/frame >/dev/null; echo b > "$C/b.txt"; commit "$C" "frame"
+out=$(bash "$F/land.sh" "$C" factory/frame "frame: brief" "$body" 2>&1); has "land refuses a branch no gate passed" "$out" "no gate has passed"
+gated "$C" factory/frame; echo later > "$C/late.txt"; commit "$C" "a commit after the gate"
+out=$(bash "$F/land.sh" "$C" factory/frame "frame: brief" "$body" 2>&1); has "and one that moved after its gate passed" "$out" "moved after its gate passed"
+gated "$C" factory/frame
 out=$(bash "$F/land.sh" "$C" factory/frame "frame: brief" "$body" 2>&1); is "land merges a green PR" "$?" 0
 has "the merge is on main" "$(git -C "$C" log --oneline origin/main)" "frame: brief"
 has "land marks the PR description as the factory's" "$(python3 -c "import json;print([p['body'] for p in json.load(open('$FAKE/db.json'))['prs']][-1])")" "🤖 codeagent"
@@ -74,7 +79,7 @@ is  "the clone is back on main" "$(git -C "$C" branch --show-current)" main
 # ---------------------------------------------------------------- checkpoints
 bash "$F/branch.sh" "$C" factory/spec >/dev/null
 out=$(bash "$F/land.sh" "$C" factory/spec "cp" "$body" --checkpoint 2>&1); has "a checkpoint with nothing to review is refused" "$out" "nothing to review"
-echo s > "$C/s.txt"; commit "$C" "spec"
+echo s > "$C/s.txt"; commit "$C" "spec"; gated "$C" factory/spec
 pr=$(bash "$F/land.sh" "$C" factory/spec "⏸ Checkpoint 2: spec" "$body" --checkpoint 2>/dev/null)
 is  "a checkpoint PR stays open" "$(gh pr view "$pr" -R $R --json state --jq .state)" OPEN
 has "it carries the checkpoint label" "$(gh pr view "$pr" -R $R --json labels --jq '.labels[].name')" factory:checkpoint
@@ -93,7 +98,10 @@ is  "an answered /revise is not read twice" "$(bash "$F/checkpoint.sh" $R "$pr" 
 # the human pushes their own commit to the checkpoint branch; the factory's next push must keep it
 H="$FAKE/work/human"; git clone -q "https://github.com/$R.git" "$H"; git -C "$H" checkout -q factory/spec
 echo human > "$H/human.txt"; commit "$H" "the human's own edit"; git -C "$H" push -q origin factory/spec
-echo s2 > "$C/s2.txt"; commit "$C" "spec revised"
+echo s2 > "$C/s2.txt"; commit "$C" "spec revised"; gated "$C" factory/spec
+out=$(bash "$F/land.sh" "$C" factory/spec "⏸ Checkpoint 2: spec" "$body" --checkpoint 2>&1)
+has "the human's commit is never rebased under a gated branch unseen" "$out" "commits the gate never saw"
+git -C "$C" pull -q --rebase origin factory/spec; gated "$C" factory/spec   # the conductor pulls and gates again
 bash "$F/land.sh" "$C" factory/spec "⏸ Checkpoint 2: spec" "$body" --checkpoint >/dev/null 2>&1
 git -C "$C" fetch -q origin
 has "a push never overwrites the human's commit" "$(git -C "$C" log --format=%s origin/factory/spec)" "the human's own edit"
@@ -119,6 +127,19 @@ out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "a heading must matc
 echo dirty > "$C/untracked.txt"; brief
 out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "uncommitted work fails" "$out" "uncommitted changes"
 git -C "$C" checkout -q . ; rm -f "$C/untracked.txt"
+
+# ---------------------------------------------------------------- gates: security (the verdict agrees with the findings)
+bash "$F/branch.sh" "$C" main >/dev/null; bash "$F/branch.sh" "$C" factory/security >/dev/null
+sec() { # sec <verdict> <critical body> <important body> <controls>
+  printf '# S\nVerdict: %s\n## Threat model\n## Attack surface\n## Findings\n### Critical\n%s\n### Important\n%s\n### Advisory\nNone.\n## Mandatory controls\n%s\n' "$1" "$2" "$3" "$4" > "$C/.factory/security-review.md"
+  commit "$C" "security $RANDOM"; bash "$F/gate.sh" security "$C" factory/security 2>&1; }
+REQ='- [ ] required: input is 1 to 100 characters
+- [ ] optional: a header'
+has "a clean review passes, with its control count" "$(sec CLEAR 'None.' 'I1. a gap' "$REQ")" "REQUIRED 1 OPTIONAL 1"
+has "CLEAR with a Critical finding is refused" "$(sec CLEAR 'C1. remote code execution' 'None.' "$REQ")" "the verdict must be 'Verdict: CRITICAL'"
+has "CRITICAL with no Critical finding is refused" "$(sec CRITICAL 'None.' 'I1. a gap' "$REQ")" "no finding"
+has "findings with no required control are refused" "$(sec CLEAR 'None.' 'I1. a gap' 'None.')" "no '- [ ] required:' control"
+has "unless the review says why" "$(sec CLEAR 'None.' 'I1. a gap' 'No required controls (the platform covers every finding here)')" "PASS security"
 
 # ---------------------------------------------------------------- gates: build
 C=$(newrepo build); R=tester/build
@@ -180,6 +201,16 @@ fresh; echo '# x' >> "$C/.factory/check.sh"; commit "$C" "fix the check
 Check-change: the check called a tool that no longer exists"; has "its own commit with a reason passes" "$(gate7)" "PASS build"
 echo '# y' >> "$C/.factory/check.sh"; commit "$C" "again"; has "a later change needs its own reason" "$(gate7)" "$WEAK"
 fresh; git -C "$C" rm -q tests/test_a.py; commit "$C" "oops"; git -C "$C" revert --no-edit HEAD >/dev/null; has "undoing it is enough" "$(gate7)" "PASS build"
+# bangkok-weather observer, audit 2: a weakening in a mixed commit, then a harmless explained one
+fresh; echo 'exit 0  # weakened' >> "$C/.factory/check.sh"; echo z >> "$C/app.py"; commit "$C" "feature and a quiet tweak"
+echo '# a comment' >> "$C/.factory/check.sh"; commit "$C" "comment
+
+Check-change: the old comment was misleading about what it runs"
+has "a weakening is not laundered by a later explained commit" "$(gate7)" "$WEAK"
+# a required security control is the human's to waive, never a run's
+row() { printf '2026-12-14T00:00:00Z\tbuild\tskip the rate limit control\t%s\tspec\tagainst-control\n' "$1" >> "$C/.factory/decisions.tsv"; commit "$C" "log"; }
+fresh; row "Ruling: not needed for a demo"; has "a run cannot rule a required control away" "$(gate7)" "a ruling goes against a required security control"
+fresh; row "Human direction: demo only, no rate limit"; has "the human can" "$(gate7)" "PASS build"
 
 # ---------------------------------------------------------------- risk: what merges on agent review alone
 C=$(newrepo risk); R=tester/risk
@@ -237,7 +268,8 @@ log=$(cat "$FAKE/docker.log")
 has "diff mode scans from where the branch left main" "$log" "--baseline-commit $(git -C "$C" merge-base origin/main HEAD)"
 has "nosemgrep comments do not count" "$log" "--disable-nosem"
 has "nothing is sent home" "$log" "--metrics=off"
-has "the pipeline's records are not scanned" "$log" "--exclude .factory"
+has "the pipeline's records are not scanned" "$log" "--exclude .factory/evidence"
+hasnt "but the scripts an agent wrote under .factory are" "$log" "--exclude .factory "
 has "the image is the pinned one" "$log" "$(cfg sast_image x)"
 hasnt "the product's .semgrepignore does not count" "$log" "SEMGREPIGNORE PRESENT"
 bash "$SA" "$C" all >/dev/null; hasnt "all mode scans the whole tree" "$(tail -1 "$FAKE/docker.log")" "--baseline-commit"
@@ -298,17 +330,78 @@ touch "$C/Dockerfile" "$C/deploy/smoke.sh" "$C"/deploy/{base,overlays/dev,overla
 echo '## Rollback' > "$C/docs/deployment.md"; echo 'exit 0' > "$C/.factory/check.sh"; commit "$C" deploy
 cat > "$FAKE/kbin/kubectl" <<'K'
 #!/bin/sh
-printf 'kind: Ingress\n  namespace: web-%s\n  - host: x\n---\n%s\n  imagePullPolicy: IfNotPresent\n' "$(basename "$2")" "$IMAGE"
+# Renders an overlay: an Ingress, a NetworkPolicy and a hardened Deployment whose container line is
+# $IMAGE, then whatever $EXTRA holds (with ENV replaced by the overlay's name).
+e=$(basename "$2")
+cat <<Y
+kind: Ingress
+metadata:
+  name: web
+  namespace: web-$e
+spec:
+  rules:
+  - host: x
+---
+kind: NetworkPolicy
+metadata: {name: web, namespace: web-$e}
+---
+kind: Deployment
+metadata: {name: web, namespace: web-$e}
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: ${AUTOMOUNT:-false}
+      containers:
+$IMAGE
+        name: web
+        imagePullPolicy: IfNotPresent
+        securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false}
+        resources: {limits: {cpu: 100m, memory: 64Mi}}
+Y
+[ -n "${EXTRA:-}" ] && printf '%s\n' "$EXTRA" | sed "s/ENV/$e/g"
+exit 0
 K
 chmod +x "$FAKE/kbin/kubectl"
 deploygate() { IMAGE="$1" PATH="$FAKE/kbin:$PATH" bash "$F/gate.sh" deploy "$C" issue/1-a 2>&1; }
-has "the deploy gate accepts the image line" "$(deploygate '  image: web')" "PASS deploy"
-has "also as the container's first key" "$(deploygate '  - image: web')" "PASS deploy"
-has "but never with a tag" "$(deploygate '  - image: web:1')" "must use 'image: web'"
+has "the deploy gate accepts the image line" "$(deploygate '      - name: w
+        image: web')" "PASS deploy"
+has "also as the container's first key" "$(deploygate '      - image: web')" "PASS deploy"
+has "but never with a tag" "$(deploygate '      - image: web:1')" "must use 'image: web'"
+# what a product applies stays in its namespace (Flux applies it with the cluster's rights)
+crb='---
+kind: ClusterRoleBinding
+metadata: {name: web-admin}
+roleRef: {kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: ServiceAccount, name: default, namespace: web-ENV}]'
+has "a ClusterRoleBinding to cluster-admin is refused" "$(EXTRA="$crb" deploygate '      - image: web')" "may not create a ClusterRoleBinding"
+has "so is an object in another namespace" "$(EXTRA='---
+kind: ConfigMap
+metadata: {name: x, namespace: kube-system}' deploygate '      - image: web')" "is in namespace kube-system, not web-"
+has "and a namespace that is not its own" "$(EXTRA='---
+kind: Namespace
+metadata: {name: other}' deploygate '      - image: web')" "the only namespace a product may create is web-"
+has "and its own namespace is fine" "$(EXTRA='---
+kind: Namespace
+metadata: {name: web-ENV}' deploygate '      - image: web')" "PASS deploy"
+has "a pod on the host network is refused" "$(EXTRA='---
+kind: Deployment
+metadata: {name: h, namespace: web-ENV}
+spec: {template: {spec: {hostNetwork: true, automountServiceAccountToken: false, containers: []}}}' deploygate '      - image: web')" "hostNetwork reaches the node"
+has "the deploy gate wants the pod baseline" "$(AUTOMOUNT=true deploygate '      - image: web')" "automountServiceAccountToken: false"
+# a later ticket that edits deploy/ is held to the same rule at its own gate
+mkdir -p "$C/.factory/reviews"; h=$(git -C "$C" rev-parse HEAD); printf 'Verdict: APPROVED\nReviewed: %s\n' "$h" > "$C/.factory/reviews/issue-1.md"; printf 'Risk: high\nVerdict: APPROVED\nReviewed: %s\n' "$h" > "$C/.factory/reviews/issue-1-risk.md"; commit "$C" "review"
+db "d['issues']=[i for i in d['issues'] if not (i['repo']=='tester/web' and i['number']==1)]+[{'repo':'tester/web','number':1,'state':'OPEN','title':'T','labels':[],'body':'## Acceptance criteria\n- [x] a\n'}]"
+out=$(EXTRA="$crb" IMAGE='      - image: web' PATH="$FAKE/kbin:$PATH" bash "$F/gate.sh" build "$C" issue/1-a 1 2>&1); has "the build gate refuses it too" "$out" "may not create a ClusterRoleBinding"
 
 # ---------------------------------------------------------------- releases
 C=$(newrepo rel); R=tester/rel
-echo '# rel v0.1.0' > "$C/.factory/RELEASE.md"; commit "$C" notes; git -C "$C" push -q origin main
+echo app > "$C/app.py"; commit "$C" app
+out=$(bash "$F/release.sh" "$C" candidate 0.1.0 2>&1); has "no candidate before verify" "$out" "verify the product before cutting a candidate"
+printf 'Commit: %s\nVerdict: VERIFIED\n' "$(git -C "$C" rev-parse --short HEAD)" > "$C/.factory/verify-report.md"; commit "$C" verify
+echo changed >> "$C/app.py"; commit "$C" "a fix after verify"; git -C "$C" push -q origin main
+out=$(bash "$F/release.sh" "$C" candidate 0.1.0 2>&1); has "nor when product code changed after verify" "$out" "changed product files since verify proved"
+printf 'Commit: %s\nVerdict: VERIFIED\n' "$(git -C "$C" rev-parse --short HEAD)" > "$C/.factory/verify-report.md"; commit "$C" "verify again"
+echo '# rel v0.1.0' > "$C/.factory/RELEASE.md"; printf '## Attention\n- a\n## Environments\n| qa | nothing yet |\n## Left for you\n- approve\n' >> "$C/.factory/RELEASE.md"; echo notes > "$C/CHANGELOG.md"; commit "$C" notes; git -C "$C" push -q origin main
 rc=$(bash "$F/release.sh" "$C" candidate 0.1.0 2>/dev/null); is "the first candidate is rc.1" "$rc" v0.1.0-rc.1
 is  "it created release/0.x" "$(git -C "$C" ls-remote --heads origin release/0.x | wc -l | tr -d ' ')" 1
 out=$(bash "$F/release.sh" "$C" final 0.1.0 2>&1); has "final needs the approved candidate named" "$out" "name the candidate"
@@ -324,6 +417,9 @@ db "d['deployments'].append({'repo':'$R','id':4,'environment':'qa','sha':'$sha',
 is  "a QA-passed candidate is released" "$(bash "$F/release.sh" "$C" final 0.1.0 "$rc" 2>/dev/null)" v0.1.0
 is  "the release tag is on the candidate's commit" "$(git -C "$C" rev-parse 'v0.1.0^{commit}')" "$sha"
 is  "the GitHub Release starts as a pre-release" "$(python3 -c "import json;print([r['prerelease'] for r in json.load(open('$FAKE/db.json'))['releases']][0])")" True
+notes=$(python3 -c "import json;print([r.get('body') or r.get('notes') or '' for r in json.load(open('$FAKE/db.json'))['releases']][0])")
+has "its notes say which candidate QA passed" "$notes" "Released from \`v0.1.0-rc.1\`"
+hasnt "and drop what was only true before QA" "$notes" "nothing yet"
 
 # ---------------------------------------------------------------- hotfix: the one rule
 git -C "$C" fetch -q origin; git -C "$C" checkout -q -B hf origin/release/0.x
@@ -546,6 +642,7 @@ rm -f "$K/factory.local.toml"
 
 # ---------------------------------------------------------------- scores
 SP="$K/.claude/skills/retro/scripts/score.py"; RR="$K/scorers/review-rigor.md"
+rm -f "$K/learnings/scores.tsv"   # this machine's own scores are not the test's
 out=$(python3 "$SP" record "$RR" demo rigorous "row 4: fixed in abc123"); has "a rubric's label is recorded" "$out" "SCORED Reviews catch what verification would: rigorous (1, pass: yes)"
 out=$(python3 "$SP" record "$RR" demo great "fine" 2>&1); is "a label the rubric lacks is refused" "$?" 1; has "with the labels it offers" "$out" "rigorous, unproven-deferral, finding-escaped"
 out=$(python3 "$SP" record "$RR" demo rigorous "  " 2>&1); has "a score without evidence is refused" "$out" "needs its evidence"

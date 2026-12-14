@@ -8,4 +8,4 @@
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 4 ] || die "usage: land.sh <clone> <branch> <title> <body-file> [--checkpoint] [--base <branch>]"
-land "$@"
+land "$@" --gated   # the conductor lands only the commit a gate passed (gate.sh records it)

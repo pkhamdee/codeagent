@@ -91,6 +91,9 @@ try:
         with tempfile.TemporaryDirectory() as t:
             git("clone", "-q", str(bare(repo)), t)
             git("checkout", "-q", p["base"], cwd=t)
+            want = opt("--match-head-commit")
+            if want and git("rev-parse", f"origin/{p['head']}", cwd=t).strip() != want:
+                print("Head branch was modified. Review and try the merge again.", file=sys.stderr); sys.exit(1)
             ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
             if "--rebase" in a:
                 picks = git("rev-list", "--reverse", f"origin/{p['base']}..origin/{p['head']}", cwd=t).split()
@@ -137,7 +140,9 @@ try:
             sys.exit(1)
         out({"body": ""})
     elif a[:2] == ["release", "create"]:
-        db["releases"].append({"repo": repo, "tag": a[2], "title": opt("--title"), "prerelease": "--prerelease" in a})
+        nf = opt("--notes-file")
+        db["releases"].append({"repo": repo, "tag": a[2], "title": opt("--title"), "prerelease": "--prerelease" in a,
+                               "body": Path(nf).read_text() if nf else ""})
     elif a[:2] == ["release", "edit"]:
         for r in db["releases"]:
             if r["tag"] == a[2] and r["repo"] == repo:
