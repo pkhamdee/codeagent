@@ -23,15 +23,25 @@ git -C "$clone" archive "$rev" deploy 2>/dev/null | tar -x -C "$tmp" 2>/dev/null
 kubectl kustomize "$tmp/deploy/overlays/$env" > "$tmp/out.yaml" 2> "$tmp/err" \
   || { echo "manifests: kubectl kustomize deploy/overlays/$env failed: $(tail -3 "$tmp/err")"; exit 1; }
 
-python3 - "$tmp/out.yaml" "$ns" "$baseline" <<'PY'
-import sys, yaml
+# YAML to JSON with whatever parser this machine has: PyYAML (most Linux), or Ruby's built-in YAML
+# (macOS has no PyYAML). Neither: refuse, since an unchecked manifest must not pass.
+if python3 -c 'import yaml' 2>/dev/null; then
+  python3 -c 'import sys, json, yaml; json.dump([d for d in yaml.safe_load_all(open(sys.argv[1])) if d], open(sys.argv[2], "w"))' "$tmp/out.yaml" "$tmp/out.json"
+elif command -v ruby >/dev/null 2>&1; then
+  ruby -ryaml -rjson -e 'docs = YAML.load_stream(File.read(ARGV[0])).compact; File.write(ARGV[1], JSON.generate(docs))' "$tmp/out.yaml" "$tmp/out.json"
+else
+  echo "manifests: no YAML parser here (install PyYAML: pip install pyyaml, or Ruby) so the manifests cannot be checked"; exit 1
+fi || { echo "manifests: the rendered manifests are not valid YAML"; exit 1; }
+
+python3 - "$tmp/out.json" "$ns" "$baseline" <<'PY'
+import sys, json
 path, ns, baseline = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 # Namespaced kinds a product may own. Anything else needs the human: add it here, in a reviewed change.
 KINDS = {"Deployment", "StatefulSet", "Job", "CronJob", "Service", "Ingress", "ConfigMap", "Secret",
          "ServiceAccount", "Role", "RoleBinding", "NetworkPolicy", "PersistentVolumeClaim",
          "HorizontalPodAutoscaler", "PodDisruptionBudget", "Middleware", "Namespace"}
 bad, pods, netpol = [], [], False
-docs = [d for d in yaml.safe_load_all(open(path)) if d]
+docs = [d for d in json.load(open(path)) if isinstance(d, dict)]
 for d in docs:
     kind, meta = d.get("kind", "?"), d.get("metadata") or {}
     name = f"{kind}/{meta.get('name', '?')}"
