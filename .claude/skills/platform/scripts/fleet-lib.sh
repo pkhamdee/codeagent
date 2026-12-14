@@ -79,6 +79,88 @@ spec:
           path: /spec/rules/0/host
           value: $host$tls
 YAML
+  confine_pin "$(pin_file "$slug" "$env")" "$slug" "$env"
+}
+
+# confine_pin <file> <slug> <env>: Flux applies this environment as a service account that may act
+# only inside <slug>-<env>, not as the controller's cluster-admin. The fleet owns the namespace (a
+# product's own Namespace object is dropped), and prune is disabled on it, so no change to a pin
+# file or a product can delete a namespace and everything in it. Safe to run again.
+confine_pin() {
+  local f=$1 slug=$2 env=$3 ns="$2-$3" tmp
+  grep -q 'serviceAccountName:' "$f" && return 0
+  tmp=$(mktemp)
+  cat > "$tmp" <<YAML
+# The namespace is the fleet's: Flux applies $slug's $env manifests as $ns-deployer, which may act only here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $ns
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: $ns-deployer
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: $ns-deployer
+  namespace: $ns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+  - kind: ServiceAccount
+    name: $ns-deployer
+    namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: $ns-deployer-traefik
+  namespace: $ns
+rules:
+  - apiGroups: ["traefik.io"]
+    resources: ["middlewares"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: $ns-deployer-traefik
+  namespace: $ns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: $ns-deployer-traefik
+subjects:
+  - kind: ServiceAccount
+    name: $ns-deployer
+    namespace: flux-system
+---
+YAML
+  awk -v ns="$ns" '
+    { print }
+    /^kind: Kustomization$/ { k = 1 }
+    k && /^  prune: true$/ { print "  serviceAccountName: " ns "-deployer"; print "  targetNamespace: " ns; k = 0 }
+  ' "$f" >> "$tmp"
+  cat >> "$tmp" <<'YAML'
+    # The namespace is the fleet's (above): drop the product's own Namespace object.
+    - target:
+        kind: Namespace
+      patch: |
+        $patch: delete
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: any
+YAML
+  mv "$tmp" "$f"
 }
 
 # set_pin <file> <env> <commit> <digest>: point the environment at a commit and image, unsuspended.

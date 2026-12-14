@@ -70,12 +70,12 @@ curl -s http://localhost:30500/v2/<slug>/tags/list          # on the node (a lap
 
 ## Human-only
 
-- Removing a product from the cluster: delete its three `<fleet_path>/<slug>-*.yaml` files by fleet PR (Flux prunes the namespaces), then `kubectl -n flux-system delete secret <slug>-deploy-key` and the repo's deploy key.
+- Removing a product from the cluster: delete its three `<fleet_path>/<slug>-*.yaml` files by fleet PR, then `kubectl delete namespace <slug>-dev <slug>-qa <slug>-prod` (prune is disabled on them, so Flux leaves them), then `kubectl -n flux-system delete secret <slug>-deploy-key` and the repo's deploy key.
 - Reinstalling Flux, changing the fleet repo's protection, installing the watcher, setting up the bot.
 - The registry holds every image ever promoted. It has deletes enabled; pruning old ones is by hand.
 
-## What confines a product, and what does not yet
+## What confines a product
 
-Flux's kustomize-controller applies every product's manifests with `cluster-admin`, and a product's Kustomization sets no `serviceAccountName` or `targetNamespace`. So the cluster itself would apply anything a product's `deploy/` renders, a ClusterRoleBinding included. Until that changes, the confinement is `factory/scripts/manifests.sh`, run by the build and deploy gates on the branch and by `promote.sh` on the exact commit it is about to pin: only namespaced kinds from its list, only in `<slug>-<env>`, no host access.
+Flux's kustomize-controller has cluster-admin, but it applies a product as that product's own deployer: each pin file sets `serviceAccountName: <slug>-<env>-deployer` and `targetNamespace: <slug>-<env>`. The deployer is a ServiceAccount in `flux-system`, bound to `admin` in that namespace only, plus Traefik middlewares there. A manifest that asks for a ClusterRoleBinding, or anything in another namespace, is refused by the API server, whatever any gate missed. The fleet owns each namespace: its pin file creates it with `kustomize.toolkit.fluxcd.io/prune: disabled`, and a patch drops the product's own Namespace object, so nothing a product or a pin file does can delete a namespace and everything in it.
 
-That is a check, not a wall: a fleet pin made by hand skips it. The wall is a follow-up for the human to approve, because it changes every live product: give each product Kustomization `serviceAccountName` (a ServiceAccount in its namespace bound to a namespaced Role) and `targetNamespace`, and create the namespaces from the fleet repo instead of the product's overlays, which today ship their own Namespace object.
+`onboard.sh` writes new pin files that way. `confine.sh <env>` converts an existing environment: one fleet pull request, then it waits for each Kustomization to be Ready as its deployer and runs each product's smoke test. `factory/scripts/manifests.sh` still checks the same rules earlier, at the gates and in `promote.sh`, where a refusal says why.
