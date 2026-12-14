@@ -18,7 +18,21 @@ if [ -n "$TLS_RESOLVER" ]; then
 else
   echo "http_to_https_redirect=none (no TLS on this machine)"
 fi
-echo "hsts=product (the platform sends no Strict-Transport-Security header; a product that needs it sets it)"
+if [ "$(cfg platform_baseline on)" = on ]; then
+  echo "security_headers=platform (X-Content-Type-Options: nosniff and Referrer-Policy on every response; a product sets its own Content-Security-Policy and frame rules)"
+  if [ -n "$TLS_RESOLVER" ]; then echo "hsts=platform (Strict-Transport-Security max-age=31536000 on every response)"
+  else echo "hsts=none (no TLS on this machine)"; fi
+  echo "inflight_limit=platform (at most $(cfg platform_inflight_per_host 256) requests in flight per product host, at Traefik)"
+else
+  echo "security_headers=product (platform_baseline is off)"
+  echo "hsts=product (platform_baseline is off)"
+fi
+policy=$(kubectl -n kube-system get svc traefik -o jsonpath='{.spec.externalTrafficPolicy}' 2>/dev/null || true)
+if [ "$policy" = Local ]; then
+  echo "client_ip=visible (Traefik's Service uses externalTrafficPolicy Local, so a per-client limit can key on the client address)"
+else
+echo "client_ip=not visible (Traefik's Service uses externalTrafficPolicy ${policy:-Cluster, or the cluster could not be read}: behind the node's load balancer every client arrives from one address, so a per-client rate limit, in Traefik or in the app, is one bucket shared by everyone. Do not require one; cap work per request and in flight instead)"
+fi
 echo "manifests=confined (manifests.sh refuses cluster-scoped objects and other namespaces at the gate and at promotion)"
 echo "ingress_controller=traefik (namespace kube-system); network_policy=k3s built-in controller (prove a product's policy in verify; this script does not check it)"
 if [ $# -gt 0 ]; then

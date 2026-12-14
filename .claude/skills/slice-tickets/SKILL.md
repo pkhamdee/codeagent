@@ -24,13 +24,16 @@ Verification comes before features. Ticket 01 delivers the thinnest end-to-end p
 
 - The project builds and starts from an empty checkout with one documented command.
 - One trivial behavior works end to end through the real user surface.
-- `.factory/check.sh` exists, is executable, and exits 0 only when the build, the linter or type checker, and the whole test suite pass. It must fail on a failing test. It installs what it needs or says exactly what is missing. The conductor runs it after every ticket.
+- `.factory/check.sh` exists, is executable, and exits 0 only when the build, the linter or type checker, and the whole test suite pass. Start from the factory's template, `.claude/skills/slice-tickets/templates/check.sh`: it runs the commands you name, in order, and nothing else. Keep it that short. It is not where you defend against the product's own tests misbehaving: a test that fakes a pass is a review finding against that test, and `checks_intact` stops a weakened check. It must fail on a failing test. It installs what it needs or says exactly what is missing. The conductor runs it after every ticket.
 - `.github/workflows/ci.yml` runs `bash .factory/check.sh` on `pull_request` and on `push` to `main`, on `ubuntu-latest`, with a job timeout. Every later pull request must pass it before the conductor merges, so `check.sh` must work on a fresh Linux runner as well as on this machine. Pin each action by commit SHA with a `# vX.Y.Z` comment.
 - A secret scan: `.githooks/pre-commit` refuses to commit `.env` and `.env.*` files except `.env.example`, private keys, and token patterns (`-----BEGIN .*PRIVATE KEY`, `ghp_`, `github_pat_`, `AKIA`, `sk_live_`, `xox[bp]-`), installed by `git config core.hooksPath .githooks` in the setup command, and the same scan runs in CI over the pull request's diff.
 - `.factory/VERIFY.md` exists, written with the `verify-harness` skill: how to launch the product, drive it like a user, capture evidence, and clean up.
 - The ignore file, formatter, and test runner are set up per the spec's Global constraints.
 
 ## 3. Slice vertically
+
+Size the slicing by the brief's Rigor (`## Rigor`, first word). **Low**: three tickets at most, the walking skeleton, the feature, and the release polish; the gate refuses more. Medium and High: as many as the vertical slices need.
+
 
 - Each ticket cuts a narrow but complete path through every layer it needs: data, logic, interface, tests. Never one layer across the product.
 - A finished ticket is demoable through the user surface on its own.
@@ -43,7 +46,7 @@ Give each ticket its blocking edges: only the tickets that truly gate it. Fewer 
 
 ## 4. Pin what the spec implies
 
-For each line under the spec's Review focus, add an acceptance criterion to the ticket that owns that code. For each `required` control in `.factory/security-review.md`, do the same, worded as a test can check it and marked `(security)`. If the human accepted a critical risk at the security checkpoint, the decision log says so; do not build a control for it. Every user story and every Done predicate must be owned by some ticket's criteria. The last ticket is the release polish the brief requires: the README quickstart, first-run and empty states, and the error messages a user will see.
+For each line under the spec's Review focus, add an acceptance criterion to the ticket that owns that code. For each `required` control in `.factory/security-review.md`, do the same, worded as a test can check it and marked `(security)`. If the human accepted a critical risk at the security checkpoint, the decision log says so; do not build a control for it. Advisories the human asked for (`/build <ids>`, in your Carried forward) become criteria like required controls. Write "per the human" in an issue only when quoting the human's recorded words verbatim; your own ruling is yours, logged as one. Every user story and every Done predicate must be owned by some ticket's criteria. The last ticket is the release polish the brief requires: the README quickstart, first-run and empty states, and the error messages a user will see.
 
 ## 5. Publish the issues
 

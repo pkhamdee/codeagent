@@ -94,7 +94,13 @@ Sort what comes back:
 - **Minor.** A sensible builder could settle it. Settle it in the spec and list it under Open rulings.
 - **Changes what gets built.** Decide it the way the brief's Why points, put it under Open rulings marked `needs human eyes`, and log it.
 
-Append a `## Resolution` section to `spec-review.md` saying what you did with each item. One round only.
+Append a `## Resolution` section to `spec-review.md` with one line per numbered item, by its number, starting with what became of it:
+
+- `<n>. Changed: <what the spec now says>`
+- `<n>. Declined: <why the spec stands>`. The human sees every declined item at checkpoint 2, and the security review may raise it again.
+- `<n>. Answered: <where the spec or brief already says it>`
+
+The gate refuses an item without one. One round only.
 
 ## 7. Self-check, log, commit
 

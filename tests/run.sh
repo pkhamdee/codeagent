@@ -113,10 +113,12 @@ db "d['comments'].append({'repo':'$R','pr':$pr,'id':104,'user':{'login':'tester'
 out=$(bash "$F/checkpoint.sh" $R "$pr" --since 103 2>/dev/null)
 is  "the approver's merge is MERGED" "$(echo "$out" | head -1)" MERGED
 has "with the accepted risk, verbatim" "$out" "demo only"
+db "d['comments'].append({'repo':'$R','pr':$pr,'id':105,'user':{'login':'tester'},'body':'/build A1, A4'})"
+has "an approver's /build names the advisories to build" "$(bash "$F/checkpoint.sh" $R "$pr" --since 103 2>/dev/null)" "BUILD A1, A4"
 
 # ---------------------------------------------------------------- gates: frame
 C=$(newrepo gate); R=tester/gate
-brief() { printf '# B\n## Why\n## Goals\n## Non-goals\n## Done means\n- [ ] works\n## Assumptions\n## Release target\n' > "$C/.factory/brief.md"; }
+brief() { printf '# B\n## Why\n## Goals\n## Non-goals\n## Done means\n- [ ] works\n## Assumptions\n## Release target\n## Rigor\n%s\n' "${1:-High. it holds money}" > "$C/.factory/brief.md"; }
 brief; commit "$C" "an old idea's brief"; git -C "$C" push -q origin main
 bash "$F/branch.sh" "$C" factory/frame >/dev/null
 out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "a stale brief from main does not pass" "$out" "was not written on this branch"
@@ -127,6 +129,29 @@ out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "a heading must matc
 echo dirty > "$C/untracked.txt"; brief
 out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "uncommitted work fails" "$out" "uncommitted changes"
 git -C "$C" checkout -q . ; rm -f "$C/untracked.txt"
+brief "Somewhat careful"; commit "$C" "frame: vague rigor"
+has "the brief's rigor must be a word the scripts read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "first word is Low, Medium or High"
+brief "**Low.** No money, no personal data."; commit "$C" "frame: low"
+has "the frame gate says the rigor it read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "RIGOR low"
+# at low rigor: fewer tickets, one fix round, two attempts
+db "d['issues'].append({'repo':'$R','number':40,'state':'OPEN','title':'spec','labels':[{'name':'factory:spec'}],'body':''})"
+mkdir -p "$C/.factory/out"; printf '41\n42\n43\n44\n' > "$C/.factory/out/tickets.txt"
+has "a low-rigor product gets at most three tickets" "$(bash "$F/gate.sh" tickets "$C" factory/frame 2>&1)" "at most 3 tickets"
+bash "$F/attempt.sh" "$C" unblock >/dev/null; bash "$F/attempt.sh" "$C" spec >/dev/null; bash "$F/attempt.sh" "$C" spec >/dev/null
+out=$(bash "$F/attempt.sh" "$C" spec); is "and two attempts per stage" "$?" 3
+bash "$F/attempt.sh" "$C" unblock >/dev/null
+brief; commit "$C" "frame: high again"
+
+# ---------------------------------------------------------------- gates: spec (every cold-reader item is settled)
+bash "$F/branch.sh" "$C" main >/dev/null; bash "$F/branch.sh" "$C" factory/spec >/dev/null
+printf '# S\n## Problem\n## Solution\n## User stories\n## Implementation decisions\n## Testing decisions\n## Out of scope\n' > "$C/.factory/spec.md"; echo g > "$C/GLOSSARY.md"
+specgate() { printf '%b' "$1" > "$C/.factory/spec-review.md"; echo "$RANDOM" >> "$C/.factory/spec.md"; commit "$C" "spec $RANDOM"; bash "$F/gate.sh" spec "$C" factory/spec 2>&1; }
+has "a review with no items is refused" "$(specgate 'ok\n')" "no numbered items from the cold reader"
+has "every item needs a resolution" "$(specgate '1. lock wait\n2. who logs\n## Resolution\n1. Changed: lock_wait_s = 6\n')" "does not settle item(s) 2"
+has "a resolution says what became of it" "$(specgate '1. lock wait\n## Resolution\n1. Minor. settled\n')" "does not settle item(s) 1"
+out=$(specgate '1. lock wait\n2. who logs\n## Resolution\n1. Changed: lock_wait_s = 6\n2. Declined: logging stays in server\n')
+has "a settled review passes" "$out" "PASS spec"; has "and counts what was declined, for checkpoint 2" "$out" "DECLINED 1"
+has "a review with nothing to raise says so" "$(specgate 'No findings.\n')" "PASS spec"
 
 # ---------------------------------------------------------------- gates: security (the verdict agrees with the findings)
 bash "$F/branch.sh" "$C" main >/dev/null; bash "$F/branch.sh" "$C" factory/security >/dev/null
@@ -153,15 +178,15 @@ out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "the bare word ruling 
 issue '- [x] a\n- [ ] b (ruling: the spec dropped this at checkpoint 2)'
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "no review record fails" "$out" "reviews/issue-7.md does not exist"
 mkdir -p "$C/.factory/reviews"; sha=$(git -C "$C" rev-parse HEAD)
-printf 'Verdict: APPROVED\nReviewed: %s\n\nreport\n' "$sha" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"
+printf 'Verdict: APPROVED\nRound: 0\nReviewed: %s\n\nreport\n' "$sha" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"
 # This ticket writes check.sh, as the walking skeleton does, which is high risk: an adversary's record too.
-printf 'Risk: high\nVerdict: APPROVED\nReviewed: %s\n' "$sha" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"
+printf 'Risk: high\nVerdict: APPROVED\nRound: 0\nReviewed: %s\nTried: %s\n' "$sha" "$(git -C "$C" diff --name-only origin/main | tr '\n' ' ')" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a reviewed, green ticket passes" "$out" "PASS build"
 echo more > "$C/app.txt"; commit "$C" "a change after the review"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "code changed after the review fails" "$out" "code changed after the review"
 git -C "$C" reset -q --hard HEAD~1
-reviewed() { printf 'Verdict: APPROVED\nReviewed: %s\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"; }
-riskrec() { printf 'Risk: %s\nVerdict: APPROVED\nReviewed: %s\n' "$1" "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"; }
+reviewed() { printf 'Verdict: APPROVED\nRound: 0\nReviewed: %s\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"; }
+riskrec() { printf 'Risk: %s\nVerdict: APPROVED\nRound: 0\nReviewed: %s\nTried: %s\n' "$1" "$(git -C "$C" rev-parse HEAD)" "$(git -C "$C" diff --name-only origin/main | tr '\n' ' ')" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"; }
 printf 'echo "token: [$(gh auth token 2>/dev/null)] home: $HOME"; exit 1\n' > "$C/.factory/check.sh"; commit "$C" "probe"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "check.sh changed after the review fails" "$out" "code changed after the review"
 reviewed; riskrec high
@@ -207,6 +232,27 @@ echo '# a comment' >> "$C/.factory/check.sh"; commit "$C" "comment
 
 Check-change: the old comment was misleading about what it runs"
 has "a weakening is not laundered by a later explained commit" "$(gate7)" "$WEAK"
+# the review record counts its rounds, and parks nothing on the builder's word
+rec() { printf "$1" "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "record $RANDOM"; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
+fresh; has "a record past the round cap is refused" "$(rec 'Verdict: APPROVED\nRound: 4\nReviewed: %s\n')" "past the cap of 3 fix rounds"
+fresh; printf '# B\n## Rigor\nLow. a demo\n' > "$C/.factory/brief.md"; commit "$C" "low rigor"
+has "a low-rigor ticket gets one fix round" "$(rec 'Verdict: APPROVED\nRound: 2\nReviewed: %s\n')" "past the cap of 1 fix rounds"
+fresh; has "a record with no round is refused" "$(rec 'Verdict: APPROVED\nReviewed: %s\n')" "needs a line 'Round: <n>'"
+fresh; has "RULED needs its rulings listed" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nsome were fine\n')" "has no 'Ruled:"
+fresh; has "a ruling must say where the finding went" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood, harmless behind Traefik\n')" "must end '-> #<issue>'"
+fresh; has "to an issue that exists" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood -> #99\n')" "cites #99, which is not an issue"
+fresh; has "or a fact the conductor carries" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: stop signal -> carry.deploy.sigterm\n')" "cites carry.deploy.sigterm, which the ledger does not hold"
+fresh; has "a ruling to an issue passes" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood -> #7\n')" "PASS build"
+ledger "$C" set carry.deploy.sigterm "handle SIGTERM"
+fresh; has "and to a carried fact" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: stop signal -> carry.deploy.sigterm\n')" "PASS build"
+fresh; has "a proof in a temp file is refused" "$(rec 'Verdict: APPROVED\nRound: 1\nReviewed: %s\nrepro: python3 /tmp/adversary-7/flood.py\n')" "cites temp files"
+fresh; printf 'Risk: high\nVerdict: APPROVED\nRound: 0\nReviewed: %s\nTried: app.py\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk"
+echo '# x' >> "$C/.factory/check.sh"; commit "$C" "fix the check
+
+Check-change: the check called a tool that no longer exists"; reviewed
+printf 'Risk: high\nVerdict: APPROVED\nRound: 0\nReviewed: %s\nTried: app.py\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk"
+has "the risk record names each path risk.sh graded" "$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1)" "does not name .factory/check.sh"
+
 # a required security control is the human's to waive, never a run's
 row() { printf '2026-12-14T00:00:00Z\tbuild\tskip the rate limit control\t%s\tspec\tagainst-control\n' "$1" >> "$C/.factory/decisions.tsv"; commit "$C" "log"; }
 fresh; row "Ruling: not needed for a demo"; has "a run cannot rule a required control away" "$(gate7)" "a ruling goes against a required security control"
@@ -223,7 +269,8 @@ has "tests alone are low" "$(grade 'echo "def test_auth(): pass" > tests/test_au
 has "auth code is high" "$(grade 'echo x > src/auth.py')" "high: auth, session or secrets code: src/auth.py"
 hasnt "an author is not auth" "$(grade 'echo x > src/authors.py')" "RISK high"
 has "a migration is high" "$(grade 'mkdir -p db/migrations && echo x > db/migrations/001.sql')" "high: a data migration"
-has "CI is high" "$(grade 'mkdir -p .github/workflows && echo x > .github/workflows/ci.yml')" "high: what checks the product"
+has "CI is medium: a second reviewer, not an adversary" "$(grade 'mkdir -p .github/workflows && echo x > .github/workflows/ci.yml')" "medium: what checks the product"
+hasnt "a shell call in verify tooling is not high" "$(grade 'mkdir -p .factory/verify && echo "subprocess.run(cmd, shell=True)" > .factory/verify/drive.py')" "RISK high"
 has "packaging is medium" "$(grade 'echo x > Dockerfile')" "medium: how the product is built or deployed: Dockerfile"
 has "a shell sink is high" "$(grade 'echo "subprocess.run(cmd, shell=True)" >> src/app.py')" "adds code that runs or renders input"
 has "innerHTML is high" "$(grade 'echo "el.innerHTML = name" > src/view.js')" "src/view.js"
@@ -291,6 +338,14 @@ has "ship wants every finding in the repo named under Attention" "$out" "does no
 printf '# risk v0.3.0\n## Attention\n- scripts/old.js:9: the regex comes from a constant, so no input reaches it.\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"
 has "naming it passes" "$(shipgate)" "VERSION 0.3.0"
 clean; has "a clean repo needs nothing named" "$(printf '# risk v0.3.0\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"; shipgate)" "VERSION 0.3.0"
+printf 'Verdict: VERIFIED\n## Interrogation\n### slow headers\nRuled: row 12\n' > "$C/.factory/verify-report.md"; commit "$C" "verify"
+has "ship names each finding verify ruled on" "$(shipgate)" "ruled at decisions.tsv row(s) 12"
+printf '# risk v0.3.0\n## Attention\n- Slow headers can OOM a bare server; Traefik absorbs it (row 12).\n' > "$C/.factory/RELEASE.md"; commit "$C" "ship"
+has "naming the row passes" "$(shipgate)" "VERSION 0.3.0"
+ledger "$C" set carry.all.sigterm "no stop-signal handler: parked, belongs in a build ticket"
+has "nothing stays parked in a carried fact" "$(shipgate)" "parks work with no issue"
+ledger "$C" set carry.all.sigterm "no stop-signal handler: parked as #31"
+has "a parked fact with its issue passes" "$(shipgate)" "VERSION 0.3.0"
 
 # ---------------------------------------------------------------- verify: the walkthrough the human watches
 C=$(newrepo verify); R=tester/verify
@@ -319,6 +374,13 @@ has "an earlier cycle's walkthrough does not count" "$(bash "$F/gate.sh" verify 
 printf '# Verification report\n\nVerdict: NOT VERIFIED\n' > "$C/.factory/verify-report.md"; commit "$C" "not verified"
 db "d['issues'].append({'repo':'$R','number':9,'state':'OPEN','title':'fix','labels':[{'name':'factory:ticket'}],'body':''})"
 hasnt "NOT VERIFIED needs no walkthrough" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "walkthrough"
+vg2() { printf '# Verification report\n\nVerdict: NOT VERIFIED\n## Interrogation\n%b\n## Tickets filed\n' "$1" > "$C/.factory/verify-report.md"; commit "$C" "report $RANDOM"; bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1; }
+has "a surviving finding goes somewhere" "$(vg2 '### slow headers OOM the bare server\nproved with flood.py')" "Without one: ### slow headers"
+has "a ticket is somewhere" "$(vg2 '### slow headers\nTicket: #9')" "VERDICT NOT VERIFIED"
+printf 'ts\tphase\tdecision\twhy\tevidence\tresult\nt\tverify\tverdict\tall predicates hold\tr\tok\nt\tverify\tslow headers\tRuling: Traefik absorbs it. If wrong: OOM\te\truled\n' > "$C/.factory/decisions.tsv"
+has "a ruling must be a ruling" "$(vg2 '### slow headers\nRuled: row 1')" "row 1, which is not a ruling"
+has "a logged ruling is somewhere" "$(vg2 '### slow headers\nRuled: row 2')" "VERDICT NOT VERIFIED"
+has "a proof in a temp file is refused" "$(vg2 '### slow headers\nTicket: #9\nrun /tmp/flood.py')" "cites temp files"
 
 # ---------------------------------------------------------------- a new branch, and the deploy gate
 C=$(newrepo web); mkdir -p "$C/.factory/out" "$C/docs" "$C/deploy/base" "$C"/deploy/overlays/{dev,qa,prod} "$FAKE/kbin"
@@ -389,7 +451,7 @@ metadata: {name: h, namespace: web-ENV}
 spec: {template: {spec: {hostNetwork: true, automountServiceAccountToken: false, containers: []}}}' deploygate '      - image: web')" "hostNetwork reaches the node"
 has "the deploy gate wants the pod baseline" "$(AUTOMOUNT=true deploygate '      - image: web')" "automountServiceAccountToken: false"
 # a later ticket that edits deploy/ is held to the same rule at its own gate
-mkdir -p "$C/.factory/reviews"; h=$(git -C "$C" rev-parse HEAD); printf 'Verdict: APPROVED\nReviewed: %s\n' "$h" > "$C/.factory/reviews/issue-1.md"; printf 'Risk: high\nVerdict: APPROVED\nReviewed: %s\n' "$h" > "$C/.factory/reviews/issue-1-risk.md"; commit "$C" "review"
+mkdir -p "$C/.factory/reviews"; h=$(git -C "$C" rev-parse HEAD); printf 'Verdict: APPROVED\nRound: 0\nReviewed: %s\n' "$h" > "$C/.factory/reviews/issue-1.md"; printf 'Risk: high\nVerdict: APPROVED\nRound: 0\nReviewed: %s\nTried: %s\n' "$h" "$(git -C "$C" diff --name-only origin/main | tr '\n' ' ')" > "$C/.factory/reviews/issue-1-risk.md"; commit "$C" "review"
 db "d['issues']=[i for i in d['issues'] if not (i['repo']=='tester/web' and i['number']==1)]+[{'repo':'tester/web','number':1,'state':'OPEN','title':'T','labels':[],'body':'## Acceptance criteria\n- [x] a\n'}]"
 out=$(EXTRA="$crb" IMAGE='      - image: web' PATH="$FAKE/kbin:$PATH" bash "$F/gate.sh" build "$C" issue/1-a 1 2>&1); has "the build gate refuses it too" "$out" "may not create a ClusterRoleBinding"
 
@@ -519,6 +581,9 @@ has "one failure is retried, however often the gate ran" "$(bash "$F/attempt.sh"
 gatefail; out=$(bash "$F/attempt.sh" "$C" frame); is "the same failure again stops the stage" "$?" 3
 has "and says so" "$out" "EXHAUSTED frame: the last two attempts failed the gate the same way"
 out=$(bash "$F/attempt.sh" "$C" frame); is "and it stays stopped" "$?" 3
+# a verify cycle is counted on its own key, and still sees the verify gate's last failure
+echo "VERDICT gate failed the same way" > "$C/.factory/out/gate-fail.verify"
+bash "$F/attempt.sh" "$C" verify:1 >/dev/null; has "each verify cycle has its own count" "$(bash "$F/attempt.sh" "$C" verify:2)" "ATTEMPT 1 of 3"
 
 # ---------------------------------------------------------------- metrics
 C=$(newrepo metrics); M="$F/metrics.sh"
@@ -533,6 +598,7 @@ bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 fail 30
 bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 timeout >/dev/null
 out=$(bash "$M" "$C" end build:3 pass 50000 2>&1); has "an end with no start still records, without minutes" "$out" "no start noted for build:3"
 out=$(bash "$M" "$C" end spec maybe 2>&1); is "an unknown outcome is refused" "$?" 1
+out=$(bash "$M" "$C" end spec pass - 2>&1); is "a pass with no token count is refused" "$?" 1; has "it says to wait for the usage" "$out" "Wait for its finished notification"
 out=$(bash "$M" "$C" end spec pass lots 2>&1); is "a token count that is not a number is refused" "$?" 1
 is  "refused ends write nothing" "$(grep -c spec "$C/.factory/out/metrics.tsv")" 0
 out=$(bash "$M" "$C" summary)
