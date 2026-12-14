@@ -93,7 +93,7 @@ record() {
   grep -qE '^Verdict:[[:space:]]*(APPROVED|RULED)[[:space:]]*$' "$rv" \
     || fail "$name needs a line 'Verdict: APPROVED', or 'Verdict: RULED' when rulings closed the open findings after the last round"
   # The round cap is counted in the record, so a fifth round cannot pass as a third.
-  cap=$(cfg max_fix_rounds 3)
+  cap=$(cfg max_fix_rounds 3); [ "$(rigor "$clone")" = low ] && cap=$(cfg low_rigor_fix_rounds 1)
   round=$(sed -nE 's/^Round:[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$rv" | head -1)
   [ -n "$round" ] || fail "$name needs a line 'Round: <n>': the fix rounds it took, 0 when the first review approved"
   [ "$round" -le "$cap" ] || fail "$name says Round: $round, past the cap of $cap fix rounds. Stop fixing: rule on each open finding (Verdict: RULED)"
@@ -158,6 +158,10 @@ frame)
   need_sections "$fd/brief.md" "Why" "Goals" "Non-goals" "Done means" "Assumptions" "Release target"
   section "$fd/brief.md" "Done means" | grep -qE '^- \[ \]' \
     || fail "brief.md 'Done means' needs at least one '- [ ]' predicate a command or a user action can pass or fail"
+  # The scripts size every later stage by this word, so it must be one they can read.
+  section "$fd/brief.md" "Rigor" | grep -m1 . | sed -E 's/^[^A-Za-z]*//' | grep -qiE '^(low|medium|high)([^a-z]|$)' \
+    || fail "brief.md needs a '## Rigor' section whose first word is Low, Medium or High (the factory sizes the tickets, reviews and retries by it)"
+  echo "RIGOR $(rigor "$clone")"
   committed; changed .factory/brief.md ;;
 spec)
   need_sections "$fd/spec.md" "Problem" "Solution" "User stories" "Implementation decisions" "Testing decisions" "Out of scope"
@@ -197,6 +201,10 @@ tickets)
   spec=$(open_spec); [ -n "$spec" ] || fail "no open issue labelled factory:spec"
   made="$fd/out/tickets.txt"
   [ -s "$made" ] || fail ".factory/out/tickets.txt is missing: list the number of every ticket issue you created, one per line"
+  if [ "$(rigor "$clone")" = low ]; then
+    cnt=$(grep -oE '[0-9]+' "$made" | sort -u | wc -l | tr -d ' '); most=$(cfg low_rigor_max_tickets 3)
+    [ "$cnt" -le "$most" ] || fail "the brief's Rigor is Low, so at most $most tickets (the walking skeleton, the feature, the polish), not $cnt. Merge them; close the extra issues with a comment"
+  fi
   # GitHub's issue list can lag a few seconds behind a new issue: wait until every created one shows.
   for try in 1 2 3 4; do
     all=$(tickets_json); missing=""

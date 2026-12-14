@@ -33,6 +33,14 @@ require_reviewed() {
 
 # cfg <key> <default>: read a `key = value` line from factory.local.toml (this machine's own
 # settings, not committed), else factory.toml (the shared defaults), else the default.
+# rigor <clone>: low, medium or high, the first word of the brief's "## Rigor" section. The scripts
+# size the work by it (factory.toml low_rigor_*). High when there is no brief yet or no clear word.
+rigor() {
+  local r
+  r=$(awk 'tolower($0) ~ /^##[ \t]*rigor/ {on=1; next} /^#/ {on=0} on && NF {print; exit}' "$1/.factory/brief.md" 2>/dev/null \
+      | sed -E 's/^[^A-Za-z]*//' | grep -oiE '^(low|medium|high)' | tr '[:upper:]' '[:lower:]')
+  echo "${r:-high}"
+}
 cfg() {
   local v f
   for f in "$FACTORY_ROOT/factory.local.toml" "$FACTORY_ROOT/factory.toml"; do

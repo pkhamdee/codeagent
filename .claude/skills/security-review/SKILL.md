@@ -9,6 +9,8 @@ You review a design on paper. A threat found here costs a paragraph; found in ru
 
 Read: `.factory/brief.md`, `.factory/spec.md`, `GLOSSARY.md`, `.factory/research.md` if present, and the existing code the spec touches. Use the glossary's terms.
 
+Your prompt carries the platform's facts (`where.sh`). A threat the platform already answers (`=platform` lines) is not a product control: list it under Mandatory controls as `- met by the platform: <the where.sh line>`, never as `required`, so no ticket rebuilds it. Do not require what the platform says cannot work here (a per-client rate limit when `client_ip=not visible`).
+
 Log as you go in `.factory/decisions.tsv` (the `decision-log` format; read the file and write it back with your rows appended): a `start` row naming the review, then one row per Critical and Important finding with the control it produced.
 
 Write `.factory/security-review.md`:

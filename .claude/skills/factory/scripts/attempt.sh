@@ -27,6 +27,7 @@ case "$key" in
 esac
 require_reviewed
 max=$(cfg max_attempts 3); maxruns=$(cfg max_runs 60)
+[ "$(rigor "$clone")" = low ] && max=$(( max < $(cfg low_rigor_max_attempts 2) ? max : $(cfg low_rigor_max_attempts 2) ))
 n=$(( $(ledger "$clone" get "attempts.$key" || echo 0) + 0 )); r=$(( $(ledger "$clone" get runs || echo 0) + 0 ))
 if [ "$n" -ge "$max" ]; then echo "EXHAUSTED $key: $max attempts used. Stop the line (a build ticket: give it up) and tell the human."; exit 3; fi
 if [ "$r" -ge "$maxruns" ]; then echo "EXHAUSTED run budget: $maxruns runs used on this product. Stop the line and tell the human (attempt.sh <clone> unblock continues)."; exit 3; fi

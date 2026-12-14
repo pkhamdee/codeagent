@@ -113,6 +113,8 @@ The report names every path `risk.sh` listed, with what was tried against it: th
 
 When a medium change becomes high after a fix, the gate wants the adversary. Grade again after your last fix.
 
+At the brief's **Low** rigor, the adversary gets one pass. Fix what it proves test-first and have the fix reviewed (section 4), but do not send it again: record its report with `Round: 0` or `1`, and list what the fixes changed. The review gets one fix round (`low_rigor_fix_rounds`). Change `check.sh` only to add a command; it is not this ticket's to harden.
+
 ## 6. Close the ticket
 
 Only after a clean review, or a ruling on every open finding, and the second look when section 5 asks for one:

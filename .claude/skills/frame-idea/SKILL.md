@@ -91,7 +91,7 @@ What a release consists of for this product. Every release is a `release/N.x` br
 (a tagged repo that installs and runs from the README, a built binary, a container image).
 
 ## Rigor
-Low, medium, or high, and why. Money, personal data, or anything hard to undo raises it.
+Low, Medium, or High as the first word, then why. Money, personal data, accounts, writes, or anything hard to undo raise it. The factory sizes everything after by this word (the gate prints `RIGOR <level>`): at Low, three tickets at most, one review fix round, one adversary pass, two attempts per stage. Do not pick High to be safe: it buys ceremony, not safety, and the security review and gates run at every level.
 ```
 
 Approaches covers how it gets built at the level a user would care about: platform, language, where data lives. Detailed design belongs to the spec stage. When the idea names a stack, use it.

@@ -9,6 +9,10 @@ Every ticket passed its own gate. That proves the pieces. This stage proves the 
 
 Output: `.factory/verify-report.md` and evidence under `.factory/evidence/verify/`, committed on the run's branch, and one ticket issue per failure. When the verdict is VERIFIED, also `.factory/evidence/verify/walkthrough.md` and its recording (section 6). The conductor lands the branch through a pull request.
 
+## A later cycle verifies what changed
+
+When your prompt says this is cycle 2 or later, the earlier report on `main` holds the full proof. Do not redo it. Rerun the repro of every predicate and finding that failed last time, which the fix tickets name, then one smoke pass of every predicate on dev, and the walkthrough if the verdict will be VERIFIED. Adversaries attack only the code the fix tickets changed (`git diff <last verify commit>..main`). Say in the report which cycle's proof each predicate rests on.
+
 ## 1. Start from an empty machine
 
 Clone the product from GitHub into a temp dir and work from the clone: `gh repo clone <repo> /tmp/verify-<slug>`. That is `main` as merged, the code a user gets. A product that only works in the directory where it was built is not done. Follow the README, and only the README, to install and start it. Every step the README leaves out is a finding.
