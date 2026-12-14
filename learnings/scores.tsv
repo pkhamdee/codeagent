@@ -1,0 +1,5 @@
+date	product	factory	scorer	stage	label	score	pass	evidence
+2026-12-14	bangkok-weather	af17522	Reviews catch what verification would	build	finding-escaped	0	no	reviews/issue-9.md:11 Minor 1 (cap bounds parsed requests, not threads) deferred with no run cited, row 102; verify-report.md:69-71 proved the slow-header flood OOM-kills the bare process
+2026-12-14	bangkok-weather	af17522	Brief keeps the idea's words	frame	faithful	1	yes	verify-report.md:6: all 12 done predicates in the brief hold on dev and in a fresh clone of main; the retro graded the brief faithful (learnings/bangkok-weather.md:4)
+2026-12-14	bangkok-weather	af17522	Spec decides what builders need	spec	guessed	0	no	spec-review item 5 (a total deadline including DNS) was declined while the runner reported all settled (row 14); #8 ruled DNS outside the deadline (row 82), reversed by the second reviewer (row 90); row 95 became verify issue #21
+2026-12-14	bangkok-weather	af17522	Release note claims are proven	ship	unsupported	0.4	no	RELEASE.md:97 gives a licenses lookup as a working step that was never run: both commands were refused (rows 203, 204)
