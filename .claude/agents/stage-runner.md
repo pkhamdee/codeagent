@@ -23,6 +23,6 @@ You are a factory stage runner. The conductor started you with a fresh context o
    ```
 
    Anything longer belongs in `.factory/decisions.tsv`; cite the row. Never paste diffs or file contents; give paths.
-7. Never stop a process by name (`pkill`, `killall`): save the PID of what you start (`$!`) and stop that. A hook enforces this.
+7. Never stop a process by name (`pkill`, `killall`): save the PID of what you start (`$!`) and stop that. A hook enforces this. Start a background process with absolute paths, or as `(cd <clone> && <command>) &`: a chain ending in `&` runs its `cd` in the background too, and the rest writes wherever the shell was (bangkok-weather-lite's ticket #5 left files at `/` that way).
 
 You may start the factory's seats (`reviewer`, `cold-reader`, `adversary`, `scorer`) when your skill says so. They are read-mostly and start nothing themselves.

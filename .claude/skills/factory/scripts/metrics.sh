@@ -32,15 +32,21 @@ case "$cmd" in
          old=$(ledger "$clone" get "metrics.start.$key" || true)
          [ -n "$old" ] && row "$key" unrecorded - - - "$old" "$(date +%s)"
          ledger "$clone" set "metrics.start.$key" "$(date +%s)" ;;
-  end)   key=${3:?usage: metrics.sh <clone> end <key> <outcome> [tokens] [tool_uses]}
-         outcome=${4:?usage: metrics.sh <clone> end <key> pass|fail|timeout [tokens] [tool_uses]}
+  end)   key=${3:?usage: metrics.sh <clone> end <key> <outcome> [tokens] [tool_uses] [duration_ms]}
+         outcome=${4:?usage: metrics.sh <clone> end <key> pass|fail|timeout [tokens] [tool_uses] [duration_ms]}
          case "$outcome" in pass|fail|timeout) ;; *) die "outcome must be pass, fail, or timeout: $outcome" ;; esac
          # A runner's usage arrives with its finished notification. Only a timeout has none.
          [ "$outcome" = timeout ] || { [ -n "${5:-}" ] && [ "${5:-}" != - ]; } \
            || die "give the runner's tokens and tool uses (the Agent result's subagent_tokens and tool_uses). Wait for its finished notification; only a timeout records none"
          tokens=$(num "${5:-}") || exit 1; tools=$(num "${6:-}") || exit 1
          now=$(date +%s); start=$(ledger "$clone" get "metrics.start.$key" || true); mins=-
-         if [ -n "$start" ]; then mins=$(awk -v s="$start" -v e="$now" 'BEGIN{printf "%.1f", (e-s)/60}')
+         # Minutes are the runner's own (the Agent result's duration_ms) when given. The clock from
+         # attempt.sh to this call also counts the conductor waiting on the human or a notification:
+         # bangkok-weather-lite's ticket #13 ran 4 minutes and the clock said 62.
+         if [ -n "${7:-}" ] && [ "${7:-}" != - ]; then
+           ms=$(num "$7") || exit 1; mins=$(awk -v m="$ms" 'BEGIN{printf "%.1f", m/60000}')
+           [ -n "$start" ] || start=-
+         elif [ -n "$start" ]; then mins=$(awk -v s="$start" -v e="$now" 'BEGIN{printf "%.1f", (e-s)/60}')
          else start=-; echo "metrics: no start noted for $key, so no minutes" >&2; fi
          row "$key" "$outcome" "$mins" "$tokens" "$tools" "$start" "$now"
          ledger "$clone" del "metrics.start.$key"

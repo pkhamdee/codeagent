@@ -19,6 +19,8 @@ Read, in this order:
 4. The last rows of `.factory/decisions.tsv`, `git -C <product> log --oneline -15`, and `git -C <product> log --oneline origin/<base>..HEAD` (commits an earlier attempt left on this branch).
 5. The code this ticket touches. Read until you can say how those parts work today.
 
+Your product clone may be a worktree, with other tickets building beside you in theirs. Start servers on a free port, never a fixed one, and name containers and images with your ticket number, so two runs never meet.
+
 If the tree is dirty from a dead run, look at the changes. Keep what this ticket needs and its tests prove. Discard the rest with `git checkout` or `git stash drop`. Log which.
 
 `<base>` is the branch yours lands on: `main`, unless your prompt has a `Base:` line (a hotfix lands on `release/<major>.x`). Record `BASE=$(git -C <product> merge-base HEAD origin/<base>)`. The review needs it. Stay on the branch you were given.
@@ -96,7 +98,7 @@ The first line is `RISK low`, `RISK medium` or `RISK high`; the rest are the rea
 
 - **low:** nothing more. Go to 6.
 - **medium:** start a second fresh `reviewer` with four paths: the ticket, the spec, the review package, and `.factory/out/risk-<n>.txt`. It reviews the whole diff, looking hardest at the reasons. Treat its findings as in section 4.
-- **high:** make a working copy for an adversary, `git -C <product> worktree add /tmp/adversary-<n> HEAD`, and start the `adversary` seat with that path, the ticket as the intent, and `.factory/out/risk-<n>.txt` as its angle of attack: break what made this change risky. Give it, word for word, every test that was refused earlier. Each break it proves is an Important finding. Fix it test-first, get the fix reviewed (section 4), then send the adversary at the new code. Afterwards `git -C <product> worktree remove --force /tmp/adversary-<n>`.
+- **high:** make a working copy for an adversary, `git -C <product> worktree add /tmp/adversary-<n> HEAD`, and start the `adversary` seat with that path, the ticket as the intent, and `.factory/out/risk-<n>.txt` as its angle of attack: break what made this change risky. Give it, word for word, every test that was refused earlier. Each break it proves is an Important finding. Out of scope, say so in its brief: the walking skeleton's secret scan against a committer who crafts a commit to evade it (it catches accidents, see `slice-tickets`), and anything that needs write access to the repository's own CI. Fix it test-first, get the fix reviewed (section 4), then send the adversary at the new code. Afterwards `git -C <product> worktree remove --force /tmp/adversary-<n>`.
 
 Save the last report to `.factory/reviews/issue-<n>-risk.md`, with these lines at its top:
 
@@ -113,7 +115,7 @@ The report names every path `risk.sh` listed, with what was tried against it: th
 
 When a medium change becomes high after a fix, the gate wants the adversary. Grade again after your last fix.
 
-At the brief's **Low** rigor, the adversary gets one pass. Fix what it proves test-first and have the fix reviewed (section 4), but do not send it again: record its report with `Round: 0` or `1`, and list what the fixes changed. The review gets one fix round (`low_rigor_fix_rounds`). Change `check.sh` only to add a command; it is not this ticket's to harden.
+At the brief's **Low** rigor, the adversary gets one pass. Fix what it proves test-first and have the fix reviewed (section 4), but do not send it again: record its report with `Round: 0` or `1`, and list what the fixes changed. The review gets two fix rounds (`low_rigor_fix_rounds`). Change `check.sh` only to add a command; it is not this ticket's to harden.
 
 ## 6. Close the ticket
 

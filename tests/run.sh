@@ -3,17 +3,11 @@
 # Nothing here reaches GitHub or a cluster. Run: bash tests/run.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# This machine's own settings (factory.local.toml) must not reach the tests. lib.sh reads some of
-# them once, when it is sourced, so a test that writes its own settings would disagree with a
-# script that reads the file afresh. Move the file aside for the run, and put it back however the
-# run ends. A test that needs settings writes $LOCAL and removes it when done.
-LOCAL="$ROOT/factory.local.toml"; SAVED="$ROOT/factory.local.toml.saved-by-tests"
-if [ -f "$SAVED" ]; then
-  echo "error: an interrupted run left this machine's settings in $SAVED. Move it back to $LOCAL, then run again." >&2; exit 1
-fi
-[ -f "$LOCAL" ] && mv "$LOCAL" "$SAVED"
-restore_local() { rm -f "$LOCAL"; if [ -f "$SAVED" ]; then mv "$SAVED" "$LOCAL"; fi; }
-trap restore_local EXIT; trap 'exit 130' INT TERM HUP
+# This machine's own settings (factory.local.toml) must not reach the tests, and the tests must not
+# move them: a live factory run's guard reads that file (moving it aside once refused a seat's write
+# in bangkok-weather-lite). lib.sh reads FACTORY_LOCAL_TOML instead; a test that needs settings
+# writes $LOCAL and removes it when done.
+export FACTORY_LOCAL_TOML; FACTORY_LOCAL_TOML="$(mktemp -d)/factory.local.toml"; LOCAL="$FACTORY_LOCAL_TOML"
 F="$ROOT/.claude/skills/factory/scripts"
 export FAKE; FAKE=$(cd "$(mktemp -d)" && pwd -P)
 export HOME="$FAKE/home"; mkdir -p "$HOME" "$FAKE/remotes/tester" "$FAKE/work"
@@ -76,6 +70,7 @@ has "land marks the PR description as the factory's" "$(python3 -c "import json;
 mark_body "$body"; mark_body "$body"; is "the marker is added once" "$(grep -c 'codeagent' "$body")" 1
 is  "the clone is back on main" "$(git -C "$C" branch --show-current)" main
 
+
 # ---------------------------------------------------------------- checkpoints
 bash "$F/branch.sh" "$C" factory/spec >/dev/null
 out=$(bash "$F/land.sh" "$C" factory/spec "cp" "$body" --checkpoint 2>&1); has "a checkpoint with nothing to review is refused" "$out" "nothing to review"
@@ -133,7 +128,7 @@ brief "Somewhat careful"; commit "$C" "frame: vague rigor"
 has "the brief's rigor must be a word the scripts read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "first word is Low, Medium or High"
 brief "**Low.** No money, no personal data."; commit "$C" "frame: low"
 has "the frame gate says the rigor it read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "RIGOR low"
-# at low rigor: fewer tickets, one fix round, two attempts
+# at low rigor: fewer tickets, two fix rounds, two attempts
 db "d['issues'].append({'repo':'$R','number':40,'state':'OPEN','title':'spec','labels':[{'name':'factory:spec'}],'body':''})"
 mkdir -p "$C/.factory/out"; printf '41\n42\n43\n44\n' > "$C/.factory/out/tickets.txt"
 has "a low-rigor product gets at most three tickets" "$(bash "$F/gate.sh" tickets "$C" factory/frame 2>&1)" "at most 3 tickets"
@@ -190,6 +185,14 @@ out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a reviewed, green tic
 echo more > "$C/app.txt"; commit "$C" "a change after the review"
 out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "code changed after the review fails" "$out" "code changed after the review"
 git -C "$C" reset -q --hard HEAD~1
+# Another ticket built beside this one landed first: a clean merge of main is no change after the review.
+git -C "$C" checkout -q main; echo other > "$C/other.txt"; commit "$C" "ticket 8 landed"; git -C "$C" push -q origin main
+git -C "$C" checkout -q issue/7-t; git -C "$C" merge -q --no-edit origin/main
+out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a clean merge of main after the review passes" "$out" "PASS build"
+git -C "$C" checkout -q -b side main~1; echo side > "$C/side.txt"; commit "$C" "unreviewed side work"
+git -C "$C" checkout -q issue/7-t; git -C "$C" merge -q --no-edit side
+out=$(bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1); has "a merge of anything else counts in full" "$out" "code changed after the review"
+git -C "$C" reset -q --hard HEAD~1; git -C "$C" branch -q -D side
 reviewed() { printf 'Verdict: APPROVED\nRound: 0\nReviewed: %s\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "review record"; }
 riskrec() { printf 'Risk: %s\nVerdict: APPROVED\nRound: 0\nReviewed: %s\nTried: %s\n' "$1" "$(git -C "$C" rev-parse HEAD)" "$(git -C "$C" diff --name-only origin/main | tr '\n' ' ')" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk record"; }
 printf 'echo "token: [$(gh auth token 2>/dev/null)] home: $HOME"; exit 1\n' > "$C/.factory/check.sh"; commit "$C" "probe"
@@ -241,7 +244,7 @@ has "a weakening is not laundered by a later explained commit" "$(gate7)" "$WEAK
 rec() { printf "$1" "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "record $RANDOM"; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
 fresh; has "a record past the round cap is refused" "$(rec 'Verdict: APPROVED\nRound: 4\nReviewed: %s\n')" "past the cap of 3 fix rounds"
 fresh; printf '# B\n## Rigor\nLow. a demo\n' > "$C/.factory/brief.md"; commit "$C" "low rigor"
-has "a low-rigor ticket gets one fix round" "$(rec 'Verdict: APPROVED\nRound: 2\nReviewed: %s\n')" "past the cap of 1 fix rounds"
+has "a low-rigor ticket gets two fix rounds" "$(rec 'Verdict: APPROVED\nRound: 3\nReviewed: %s\n')" "past the cap of 2 fix rounds"
 fresh; has "a record with no round is refused" "$(rec 'Verdict: APPROVED\nReviewed: %s\n')" "needs a line 'Round: <n>'"
 fresh; has "RULED needs its rulings listed" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nsome were fine\n')" "has no 'Ruled:"
 fresh; has "a ruling must say where the finding went" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood, harmless behind Traefik\n')" "must end '-> #<issue>'"
@@ -611,6 +614,8 @@ has "a started run is reported before it ends" "$(bash "$M" "$C" summary)" "1 st
 ledger "$C" set metrics.start.frame $(( $(date +%s) - 600 ))
 has "end measures the minutes itself" "$(bash "$M" "$C" end frame pass 120,000 40)" "recorded frame pass: 10.0 min, 120000 tokens"
 is  "and clears the clock" "$(ledger "$C" get metrics.start.frame)" ""
+C2=$(newrepo metrics2); ledger "$C2" set metrics.start.build:13 $(( $(date +%s) - 3720 ))
+has "the runner's own duration wins over the clock, which counts the conductor's waiting" "$(bash "$M" "$C2" end build:13 pass 49976 21 227461)" "recorded build:13 pass: 3.8 min"
 bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 fail 300000 90 >/dev/null
 bash "$F/attempt.sh" "$C" build:3 >/dev/null; bash "$M" "$C" end build:3 timeout >/dev/null
 out=$(bash "$M" "$C" end build:3 pass 50000 2>&1); has "an end with no start still records, without minutes" "$out" "no start noted for build:3"
@@ -685,7 +690,7 @@ out=$(python3 "$SC" "$K"); is "a hidden character fails it" "$?" 1; has "and is 
 # ---------------------------------------------------------------- the parts agree (contract_test.py)
 out=$(python3 "$ROOT/tests/contract_test.py" 2>&1); is "the stage table, gate.sh, skills, seats, guard, settings and map agree" "$?:$out" "0:"
 K="$FAKE/contract"; mkdir -p "$K"
-(cd "$ROOT" && tar cf - --exclude=./vendor --exclude=./.git --exclude="./${SAVED##*/}" .) | (cd "$K" && tar xf -)
+(cd "$ROOT" && tar cf - --exclude=./vendor --exclude=./.git --exclude=./factory.local.toml --exclude=./factory.local.toml.saved-by-tests .) | (cd "$K" && tar xf -)
 ct() { python3 "$K/tests/contract_test.py" 2>&1; }
 drift() { # drift <name> <file> <python that edits s> <expected line>
   cp "$K/$2" "$K/$2.orig"
@@ -714,13 +719,13 @@ is "and the copy agrees again" "$(ct; echo $?)" 0
 
 # ---------------------------------------------------------------- settings are checked
 KL="$K/.claude/skills/factory/scripts/lib.sh"
-cfgcheck() { (set -euo pipefail; . "$KL"; check_config; echo OK) 2>&1; }   # as the scripts run it
+cfgcheck() { (set -euo pipefail; FACTORY_LOCAL_TOML=; . "$KL"; check_config; echo OK) 2>&1; }   # as the scripts run it
 is "the shipped settings pass" "$(cfgcheck)" OK
 printf 'work_dir = "/w"\nx-my-note = "kept"\n' > "$K/factory.local.toml"; is "known keys and x- keys pass" "$(cfgcheck)" OK
 printf 'max_attemps = 5\n' > "$K/factory.local.toml"; has "a misspelt key is refused" "$(cfgcheck)" "unknown key 'max_attemps'"
 printf 'max_runs: 9\n' > "$K/factory.local.toml"; has "a line that is not key = value is refused" "$(cfgcheck)" "factory.local.toml:1: not a 'key = value'"
 printf 'work_dir = "/a"\nwork_dir = "/b"\n' > "$K/factory.local.toml"; has "a key set twice is refused" "$(cfgcheck)" "'work_dir' is set twice"
-out=$(cd "$K" && bash .claude/skills/factory/scripts/attempt.sh "$C" cfgkey 2>&1); has "and nothing counts an attempt until it is fixed" "$out" "settings would be ignored"
+out=$(cd "$K" && FACTORY_LOCAL_TOML= bash .claude/skills/factory/scripts/attempt.sh "$C" cfgkey 2>&1); has "and nothing counts an attempt until it is fixed" "$out" "settings would be ignored"
 rm -f "$K/factory.local.toml"
 
 # ---------------------------------------------------------------- scores
@@ -733,6 +738,32 @@ python3 "$SP" record "$RR" other finding-escaped "#19 was raised in the #7 revie
 is "rows are kept with a header" "$(wc -l < "$K/learnings/scores.tsv" | tr -d ' ')" 3
 has "a failing grade is marked" "$(tail -1 "$K/learnings/scores.tsv")" "	0	no	#19 was raised"
 has "the trend gives the pass rate across products" "$(python3 "$SP" trend)" "Reviews catch what verification would [build]: 1/2 pass; recent: demo=rigorous, other=finding-escaped"
+
+# ---------------------------------------------------------------- worktrees: unblocked tickets build at once
+CP=$(newrepo para); W="$F/worktree.sh"
+w1=$(bash "$W" "$CP" add issue/1-a); w2=$(bash "$W" "$CP" add issue/2-b)
+is  "each ticket gets its own working copy" "$(git -C "$w1" branch --show-current) $(git -C "$w2" branch --show-current)" "issue/1-a issue/2-b"
+is  "the clone stays on main" "$(git -C "$CP" branch --show-current)" main
+is  "add again continues the same copy" "$(bash "$W" "$CP" add issue/1-a)" "$w1"
+ledger "$w1" set carry.1.k "from a worktree"
+is  "a worktree shares the clone's ledger" "$(ledger "$CP" get carry.1.k)" "from a worktree"
+echo a > "$w1/a.txt"; commit "$w1" "ticket 1"; echo b > "$w2/b.txt"; commit "$w2" "ticket 2"
+gated "$w1" issue/1-a; gated "$w2" issue/2-b
+out=$(bash "$F/land.sh" "$w1" issue/1-a "ticket 1" "$body" 2>&1); is "the first ticket lands from its worktree" "$?" 0
+has "and the clone's main follows" "$(git -C "$CP" log -1 --format=%s main)" "ticket 1"
+out=$(bash "$F/land.sh" "$w2" issue/2-b "ticket 2" "$body" 2>&1); has "the second is refused: its check never ran on both" "$out" "BEHIND"
+is  "sync merges main into it" "$(bash "$W" "$CP" sync issue/2-b)" SYNCED
+is  "sync again has nothing to do" "$(bash "$W" "$CP" sync issue/2-b)" CURRENT
+gated "$w2" issue/2-b
+out=$(bash "$F/land.sh" "$w2" issue/2-b "ticket 2" "$body" 2>&1); is "then it lands" "$?" 0
+has "both are on main" "$(git -C "$CP" ls-tree --name-only origin/main)" "b.txt"
+bash "$W" "$CP" remove issue/1-a >/dev/null; bash "$W" "$CP" remove issue/2-b >/dev/null
+is  "remove takes the copy away" "$([ -d "$w1" ] || echo gone)" gone
+w3=$(bash "$W" "$CP" add issue/3-c); w4=$(bash "$W" "$CP" add issue/4-d)
+echo three > "$w3/same.txt"; commit "$w3" "ticket 3"; echo four > "$w4/same.txt"; commit "$w4" "ticket 4"
+gated "$w3" issue/3-c; bash "$F/land.sh" "$w3" issue/3-c "ticket 3" "$body" >/dev/null 2>&1
+out=$(bash "$W" "$CP" sync issue/4-d 2>&1); is "a conflict is not merged" "$?" 1; has "and says so" "$out" "CONFLICT"
+is  "it leaves no merge half done" "$(git -C "$w4" status --porcelain | wc -l | tr -d ' ')" 0
 
 # ---------------------------------------------------------------- platform: the baseline reaches Traefik's entry point
 # bootstrap.sh's Traefik values, as Helm would read them: the middleware must sit under ports.<ep>.http.

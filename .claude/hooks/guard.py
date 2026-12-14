@@ -264,10 +264,17 @@ if confined:
     # What an agent writes on GitHub carries the marker, so the human can tell it was the factory.
     if re.search(r"\bgh\s+issue\s+(create|comment|edit)\b", bare) and re.search(r"--body(-file)?\b|\s-[bF]\s", cmd):
         text = raw_cmd
-        m = re.search(r"(?:--body-file|-F)[\s=]+[\"']?([^\s\"';&|]+)", cmd)
+        # The body may come from a file: --body-file <f>, or --body "$(cat <f>)". A relative path is the
+        # agent's, so read it from the agent's cwd, not the hook's (bangkok-weather-lite's runners were
+        # refused a marked body file for that).
+        m = (re.search(r"(?:--body-file|-F)[\s=]+[\"']?([^\s\"';&|]+)", cmd)
+             or re.search(r"--body[\s=]+\"\$\(\s*cat\s+[\"']?([^\s\"')]+)[\"']?\s*\)\"", raw_cmd))
         if m and m.group(1) != "-":
+            f = Path(os.path.expanduser(m.group(1)))
+            if not f.is_absolute():
+                f = Path(call.get("cwd") or os.getcwd()) / f
             try:
-                text = Path(os.path.expanduser(m.group(1))).read_text()[:500]
+                text = f.read_text()[:500]
             except OSError:
                 text = ""
         if MARK not in text:

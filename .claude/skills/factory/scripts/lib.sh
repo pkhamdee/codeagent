@@ -41,9 +41,12 @@ rigor() {
       | sed -E 's/^[^A-Za-z]*//' | grep -oiE '^(low|medium|high)' | tr '[:upper:]' '[:lower:]')
   echo "${r:-high}"
 }
+# local_toml: this machine's settings file. FACTORY_LOCAL_TOML points elsewhere: tests/run.sh uses
+# it, so the tests never move the real file, which the guard of a live run reads.
+local_toml() { echo "${FACTORY_LOCAL_TOML:-$FACTORY_ROOT/factory.local.toml}"; }
 cfg() {
   local v f
-  for f in "$FACTORY_ROOT/factory.local.toml" "$FACTORY_ROOT/factory.toml"; do
+  for f in "$(local_toml)" "$FACTORY_ROOT/factory.toml"; do
     [ -f "$f" ] || continue
     v=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$f" 2>/dev/null \
         | head -1 | sed 's/[[:space:]]*#.*$//; s/^"//; s/"$//')
@@ -61,13 +64,15 @@ check_config() {
   local known f keys bad="" k
   [ -f "$FACTORY_ROOT/factory.toml" ] || return 0
   known=$(sed -n 's/^[[:space:]]*\([A-Za-z0-9_-]*\)[[:space:]]*=.*/\1/p' "$FACTORY_ROOT/factory.toml")
-  for f in factory.toml factory.local.toml; do
-    [ -f "$FACTORY_ROOT/$f" ] || continue
+  local path
+  for path in "$FACTORY_ROOT/factory.toml" "$(local_toml)"; do
+    [ -f "$path" ] || continue
+    f=$(basename "$path")
     # `|| true` throughout: the callers run with set -e and pipefail, and no match is the good case.
-    k=$(grep -nvE '^[[:space:]]*(#.*)?$|^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=' "$FACTORY_ROOT/$f" | head -1 || true)
+    k=$(grep -nvE '^[[:space:]]*(#.*)?$|^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=' "$path" | head -1 || true)
     [ -n "$k" ] && bad="$bad
   $f:${k%%:*}: not a 'key = value' line"
-    keys=$(sed -n 's/^[[:space:]]*\([A-Za-z0-9_-]*\)[[:space:]]*=.*/\1/p' "$FACTORY_ROOT/$f")
+    keys=$(sed -n 's/^[[:space:]]*\([A-Za-z0-9_-]*\)[[:space:]]*=.*/\1/p' "$path")
     for k in $(printf '%s\n' "$keys" | sort | uniq -d || true); do bad="$bad
   $f: '$k' is set twice (only the first counts)"; done
     for k in $(printf '%s\n' "$keys" | grep -v '^x-' | grep -vxF "$known" || true); do bad="$bad
@@ -246,8 +251,15 @@ _dec() { printf '%b\n' "$1"; }
 
 # ledger <clone> get <key> | set <key> <value> | show
 # The conductor's own record of where a product stands. Local, not committed.
+# main_clone <dir>: the product's clone, also when <dir> is one of its worktrees (worktree.sh), so
+# every working copy shares the one ledger.
+main_clone() {
+  local d; d=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null) || { echo "$1"; return; }
+  case "$d" in /*) ;; *) d="$(cd "$1" && cd "$d" && pwd -P)" ;; esac
+  echo "${d%/.git}"
+}
 ledger() {
-  local f="$1/.factory/ledger"; touch "$f"
+  local f; f="$(main_clone "$1")/.factory/ledger"; mkdir -p "${f%/ledger}"; touch "$f"
   case "$2" in
     get) local v; v=$(grep -F "$3=" "$f" | grep "^$3=" | tail -1); [ -n "$v" ] && _dec "${v#*=}" ;;
     set) grep -vF "$3=" "$f" > "$f.tmp" || true; grep -F "$3=" "$f" | grep -v "^$3=" >> "$f.tmp" || true
@@ -354,6 +366,10 @@ land() {
     tip=$(git -C "$clone" rev-parse "$branch")
     [ -f "$rec" ] || { echo "no gate has passed $branch: run gate.sh first"; return 1; }
     [ "$(cat "$rec")" = "$tip" ] || { echo "$branch moved after its gate passed (gated $(cut -c1-12 "$rec"), now ${tip:0:12}): run the gate again"; return 1; }
+    # Built beside another ticket that landed first: its check.sh never ran on the two together.
+    if [ "$mode" != --checkpoint ] && ! git -C "$clone" merge-base --is-ancestor "origin/$base" "$tip"; then
+      echo "BEHIND: $base moved since $branch was gated. Run worktree.sh <clone> sync $branch, gate it again, then land"; return 1
+    fi
   fi
   # Never force: the remote branch may hold the human's own commits (a checkpoint they edited).
   if ! git_net -C "$clone" push -q -u origin "$branch" 2>/dev/null; then
@@ -390,9 +406,15 @@ land() {
     fi
   fi
   git -C "$clone" fetch -q --prune origin
-  git -C "$clone" checkout -q "$main" 2>/dev/null
-  git -C "$clone" reset -q --hard "origin/$main"
-  git -C "$clone" branch -q -D "$branch" 2>/dev/null
+  local mc; mc=$(main_clone "$clone")
+  if [ "$mc" != "$(cd "$clone" && pwd -P)" ]; then
+    # A worktree: the clone keeps main checked out; bring it up to date. worktree.sh removes this copy.
+    [ "$(git -C "$mc" branch --show-current)" = "$main" ] && [ -z "$(dirty "$mc")" ] && git -C "$mc" merge -q --ff-only "origin/$main" 2>/dev/null
+  else
+    git -C "$clone" checkout -q "$main" 2>/dev/null
+    git -C "$clone" reset -q --hard "origin/$main"
+    git -C "$clone" branch -q -D "$branch" 2>/dev/null
+  fi
   info "merged pull request #$pr"
   echo "$pr"
 }

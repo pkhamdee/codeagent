@@ -39,6 +39,8 @@ Controls the spec does not state and builders must add.
 ### Advisory
 Worth considering; does not block.
 
+A severity with no finding holds the one line `None.` and nothing else: the conductor's gate reads any other text there as a finding.
+
 ## Mandatory controls
 Grouped as: Input validation, Output and rendering, Data handling and storage, Third-party
 calls, Errors and logging, Abuse and rate limits, Deployment and headers.
