@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2317,SC2329  # step and need are used once the product names its commands
 # The product's one check command: the factory's gates, CI, and every reviewer run it, and nothing
 # merges unless it exits 0. It runs the steps below in order and stops at the first that fails.
 # Keep it to this: name each step's command, and say what to install when a tool is missing.
 # A test that fakes a pass is a finding against that test, not a reason to grow this file.
 set -euo pipefail
-# shellcheck disable=SC2317,SC2329  # step and need are used once the product names its commands
 cd "$(dirname "$0")/.."
 
 step() { # step <name> <command...>
