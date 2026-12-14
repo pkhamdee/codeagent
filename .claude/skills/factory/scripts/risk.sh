@@ -5,7 +5,8 @@
 #   low     the reviewer's record, as always
 #   medium  a second record, .factory/reviews/issue-<n>-risk.md, from a second fresh reviewer
 #           briefed with these reasons
-#   high    the same record, from an adversary that tried to break the change; gate.sh ship then
+#   high    the same record, from an adversary that tried to break the change (product code only:
+#           what runs for users, holds data or guards access); gate.sh ship then
 #           wants the ticket named in the release note's Attention section, for the human
 # The rules are here, in code, so a retro that finds the grade wrong proposes a change to this file.
 set -uo pipefail
@@ -15,7 +16,7 @@ from=$(git -C "$clone" merge-base "origin/${base:-$(default_branch "$clone")}" H
 
 # Tests and the factory's own records are not product code; check.sh is, so it is named below.
 TESTS='(^|/)(tests?|__tests__|specs?|e2e)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z]+$'
-SKIP="$TESTS|^\.factory/(reviews|evidence|out)/|^\.factory/decisions\.tsv$|\.md$"
+SKIP="$TESTS|^\.factory/(reviews|evidence|out|verify)/|^\.factory/decisions\.tsv$|\.md$"
 # high: code that guards who may do what or holds data, and what judges every later change.
 SENSITIVE='(^|/)[^/]*(auth($|[^o])|session|login|passw|crypt|secret|credential|token|permission|(^|[^a-z])acl|rbac|oauth|jwt|csrf|cookie)[^/]*(/|$)'
 MIGRATIONS='(^|/)(migrations?|migrate)(/|$)|(^|/)[^/]*migrat[^/]*\.(sql|py|js|ts|rb|go)$|(^|/)schema\.(sql|prisma)$'
@@ -42,7 +43,10 @@ if [ -n "$ticket" ]; then
 fi
 x=$(list "$SENSITIVE" "$SKIP");               [ -n "$x" ] && high+=("auth, session or secrets code: $x")
 x=$(list "$MIGRATIONS" "$TESTS");             [ -n "$x" ] && high+=("a data migration or schema: $x")
-x=$(list "$JUDGES" '^$');                     [ -n "$x" ] && high+=("what checks the product (every later change is judged by it): $x")
+# What checks the product is medium: a second reviewer reads it, and gate.sh's checks_intact refuses
+# any weakening that has no commit of its own. As high it sent adversaries after test tooling, which
+# the builder then hardened, which made the next change to it high again (bangkok-weather: ~550k tokens).
+x=$(list "$JUDGES" '^$');                     [ -n "$x" ] && medium+=("what checks the product (every later change is judged by it): $x")
 sinks=$(git -C "$clone" -c core.quotepath=off diff -U0 "$from" HEAD \
   | awk '/^\+\+\+ / {f=substr($0, 7); next} /^\+/ {print f "\t" substr($0, 2)}' \
   | while IFS=$'\t' read -r p c; do
@@ -53,7 +57,7 @@ sinks=$(git -C "$clone" -c core.quotepath=off diff -U0 "$from" HEAD \
 x=$(list "$MANIFESTS" '^$');                  [ -n "$x" ] && medium+=("dependencies changed: $x")
 x=$(list "$PACKAGING" '^$');                  [ -n "$x" ] && medium+=("how the product is built or deployed: $x")
 lines=$(git -C "$clone" -c core.quotepath=off diff --numstat "$from" HEAD \
-  | awk -F'\t' -v skip="$SKIP" '$3 !~ skip && $1 != "-" {n += $1 + $2} END {print n + 0}')
+  | SKIP="$SKIP" awk -F'\t' '$3 !~ ENVIRON["SKIP"] && $1 != "-" {n += $1 + $2} END {print n + 0}')
 [ "$lines" -gt "$LARGE" ] && medium+=("$lines lines changed outside tests and records (over $LARGE)")
 
 if [ ${#high[@]} -gt 0 ]; then echo "RISK high"; elif [ ${#medium[@]} -gt 0 ]; then echo "RISK medium"; else echo "RISK low"; fi

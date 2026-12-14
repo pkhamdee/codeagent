@@ -186,8 +186,79 @@ YAML
     "Images are pushed here once per commit and every environment pins a digest."
 fi
 
+# ---------------------------------------------------------------- the platform's security baseline
+# Every product gets these from Traefik's entry point, so no product rebuilds them (where.sh tells the
+# security review what is covered). Not here: a per-client rate limit. Traefik's Service has
+# externalTrafficPolicy Cluster, so behind the node's load balancer every client arrives from one
+# source address, and a per-IP limit would be one bucket shared by everyone.
+ep=web; [ -n "$TLS_RESOLVER" ] && ep=websecure
+if [ "$(cfg platform_baseline on)" = on ]; then
+  git -C "$FC" checkout -q -B "platform/baseline-$(basename "$FLEET_PATH")" origin/main
+  sts=""; [ -n "$TLS_RESOLVER" ] && sts="
+    stsSeconds: 31536000"
+  cat > "$FC/$FLEET_PATH/platform-baseline.yaml" <<YAML
+# Applied to every request on Traefik's $ep entry point (traefik-config.yaml), for every product.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: platform-headers
+  namespace: kube-system
+spec:
+  headers:
+    contentTypeNosniff: true
+    referrerPolicy: strict-origin-when-cross-origin$sts
+---
+# A flood of slow requests to one product cannot pin all of Traefik's connections to it.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: platform-inflight
+  namespace: kube-system
+spec:
+  inFlightReq:
+    amount: $(cfg platform_inflight_per_host 256)
+    sourceCriterion:
+      requestHost: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: platform-baseline
+  namespace: kube-system
+spec:
+  chain:
+    middlewares:
+      - name: platform-headers
+      - name: platform-inflight
+YAML
+  fleet_pr "platform/baseline-$(basename "$FLEET_PATH")" "platform: security headers and an in-flight cap for every product" \
+    "Every product gets nosniff, a referrer policy, HSTS when TLS is on, and at most $(cfg platform_inflight_per_host 256) requests in flight per host, from Traefik's $ep entry point."
+fi
+baseline_mw=""
+[ "$(cfg platform_baseline on)" = on ] && baseline_mw="
+      middlewares:
+        - kube-system-platform-baseline@kubernetescrd"
+
 # ---------------------------------------------------------------- HTTPS
 # Written every time, so a change here reaches a cluster that is already set up. No change, no pull request.
+if [ -z "$TLS_RESOLVER" ] && [ -n "$baseline_mw" ]; then
+  git -C "$FC" checkout -q -B "platform/traefik-$(basename "$FLEET_PATH")" origin/main
+  cat > "$FC/$FLEET_PATH/traefik-config.yaml" <<YAML
+# k3s's bundled Traefik: the platform baseline (platform-baseline.yaml) on the web entry point.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        http:$baseline_mw
+YAML
+  fleet_pr "platform/traefik-$(basename "$FLEET_PATH")" "platform: the security baseline on Traefik's web entry point" \
+    "Every product's requests pass the platform baseline middleware."
+fi
 if [ -n "$TLS_RESOLVER" ]; then
   git -C "$FC" checkout -q -B "platform/tls-$(basename "$FLEET_PATH")" origin/main
   cat > "$FC/$FLEET_PATH/traefik-config.yaml" <<YAML
@@ -222,6 +293,8 @@ spec:
               to: websecure
               scheme: https
               permanent: true
+      websecure:
+        http:$baseline_mw
     certificatesResolvers:
       $TLS_RESOLVER:
         acme:

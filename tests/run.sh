@@ -118,7 +118,7 @@ has "an approver's /build names the advisories to build" "$(bash "$F/checkpoint.
 
 # ---------------------------------------------------------------- gates: frame
 C=$(newrepo gate); R=tester/gate
-brief() { printf '# B\n## Why\n## Goals\n## Non-goals\n## Done means\n- [ ] works\n## Assumptions\n## Release target\n' > "$C/.factory/brief.md"; }
+brief() { printf '# B\n## Why\n## Goals\n## Non-goals\n## Done means\n- [ ] works\n## Assumptions\n## Release target\n## Rigor\n%s\n' "${1:-High. it holds money}" > "$C/.factory/brief.md"; }
 brief; commit "$C" "an old idea's brief"; git -C "$C" push -q origin main
 bash "$F/branch.sh" "$C" factory/frame >/dev/null
 out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "a stale brief from main does not pass" "$out" "was not written on this branch"
@@ -129,6 +129,18 @@ out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "a heading must matc
 echo dirty > "$C/untracked.txt"; brief
 out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "uncommitted work fails" "$out" "uncommitted changes"
 git -C "$C" checkout -q . ; rm -f "$C/untracked.txt"
+brief "Somewhat careful"; commit "$C" "frame: vague rigor"
+has "the brief's rigor must be a word the scripts read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "first word is Low, Medium or High"
+brief "**Low.** No money, no personal data."; commit "$C" "frame: low"
+has "the frame gate says the rigor it read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "RIGOR low"
+# at low rigor: fewer tickets, one fix round, two attempts
+db "d['issues'].append({'repo':'$R','number':40,'state':'OPEN','title':'spec','labels':[{'name':'factory:spec'}],'body':''})"
+mkdir -p "$C/.factory/out"; printf '41\n42\n43\n44\n' > "$C/.factory/out/tickets.txt"
+has "a low-rigor product gets at most three tickets" "$(bash "$F/gate.sh" tickets "$C" factory/frame 2>&1)" "at most 3 tickets"
+bash "$F/attempt.sh" "$C" unblock >/dev/null; bash "$F/attempt.sh" "$C" spec >/dev/null; bash "$F/attempt.sh" "$C" spec >/dev/null
+out=$(bash "$F/attempt.sh" "$C" spec); is "and two attempts per stage" "$?" 3
+bash "$F/attempt.sh" "$C" unblock >/dev/null
+brief; commit "$C" "frame: high again"
 
 # ---------------------------------------------------------------- gates: spec (every cold-reader item is settled)
 bash "$F/branch.sh" "$C" main >/dev/null; bash "$F/branch.sh" "$C" factory/spec >/dev/null
@@ -223,6 +235,8 @@ has "a weakening is not laundered by a later explained commit" "$(gate7)" "$WEAK
 # the review record counts its rounds, and parks nothing on the builder's word
 rec() { printf "$1" "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "record $RANDOM"; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
 fresh; has "a record past the round cap is refused" "$(rec 'Verdict: APPROVED\nRound: 4\nReviewed: %s\n')" "past the cap of 3 fix rounds"
+fresh; printf '# B\n## Rigor\nLow. a demo\n' > "$C/.factory/brief.md"; commit "$C" "low rigor"
+has "a low-rigor ticket gets one fix round" "$(rec 'Verdict: APPROVED\nRound: 2\nReviewed: %s\n')" "past the cap of 1 fix rounds"
 fresh; has "a record with no round is refused" "$(rec 'Verdict: APPROVED\nReviewed: %s\n')" "needs a line 'Round: <n>'"
 fresh; has "RULED needs its rulings listed" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nsome were fine\n')" "has no 'Ruled:"
 fresh; has "a ruling must say where the finding went" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood, harmless behind Traefik\n')" "must end '-> #<issue>'"
@@ -255,7 +269,8 @@ has "tests alone are low" "$(grade 'echo "def test_auth(): pass" > tests/test_au
 has "auth code is high" "$(grade 'echo x > src/auth.py')" "high: auth, session or secrets code: src/auth.py"
 hasnt "an author is not auth" "$(grade 'echo x > src/authors.py')" "RISK high"
 has "a migration is high" "$(grade 'mkdir -p db/migrations && echo x > db/migrations/001.sql')" "high: a data migration"
-has "CI is high" "$(grade 'mkdir -p .github/workflows && echo x > .github/workflows/ci.yml')" "high: what checks the product"
+has "CI is medium: a second reviewer, not an adversary" "$(grade 'mkdir -p .github/workflows && echo x > .github/workflows/ci.yml')" "medium: what checks the product"
+hasnt "a shell call in verify tooling is not high" "$(grade 'mkdir -p .factory/verify && echo "subprocess.run(cmd, shell=True)" > .factory/verify/drive.py')" "RISK high"
 has "packaging is medium" "$(grade 'echo x > Dockerfile')" "medium: how the product is built or deployed: Dockerfile"
 has "a shell sink is high" "$(grade 'echo "subprocess.run(cmd, shell=True)" >> src/app.py')" "adds code that runs or renders input"
 has "innerHTML is high" "$(grade 'echo "el.innerHTML = name" > src/view.js')" "src/view.js"

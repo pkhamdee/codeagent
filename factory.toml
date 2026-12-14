@@ -31,6 +31,16 @@ max_verify_cycles = 3
 # A ticket's review may go this many fix rounds after the first review; then the builder rules on
 # what is left. The review record says which round closed it (Round: <n>), and the gate checks it.
 max_fix_rounds = 3
+# The platform's security baseline (bootstrap.sh): security headers, HSTS when TLS is on, and a cap on
+# requests in flight per product host, on Traefik's entry point for every product. "off" leaves each
+# product to build its own.
+platform_baseline = "on"
+platform_inflight_per_host = 256
+# Rigor. The brief's "## Rigor" line (Low, Medium or High) sizes the work. At Low the scripts allow
+# fewer tickets, fix rounds and attempts; the skills also run one adversary pass and a targeted re-verify.
+low_rigor_max_tickets = 3
+low_rigor_fix_rounds = 1
+low_rigor_max_attempts = 2
 # A ticket that changes more lines than this outside tests and records is graded at least
 # medium risk by risk.sh, so a second fresh reviewer looks at it before it merges.
 risk_large_diff = 400
