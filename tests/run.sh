@@ -524,6 +524,15 @@ pf="$FAKE/work/_fleet/clusters/local/web-prod.yaml"
 has "a pin file sets the environment's hostname" "$(cat "$pf")" "value: web.apps.example.com"
 has "TLS annotations are merged in" "$(cat "$pf")" "router.tls.certresolver: le"
 hasnt "never by replacing the product's annotations" "$(cat "$pf")" "path: /metadata/annotations"
+# Flux applies a product as a deployer confined to its namespace, never as cluster-admin
+has "a product is applied as its own deployer" "$(cat "$pf")" "serviceAccountName: web-prod-deployer"
+has "into its own namespace" "$(cat "$pf")" "targetNamespace: web-prod"
+has "which is admin there only" "$(awk '/^kind: RoleBinding/,/^---/' "$pf")" "namespace: web-prod"
+hasnt "never cluster-wide" "$(cat "$pf")" "kind: ClusterRoleBinding"
+has "the fleet's namespace can never be pruned" "$(cat "$pf")" "kustomize.toolkit.fluxcd.io/prune: disabled"
+has "and the product's own Namespace is dropped" "$(cat "$pf")" '$patch: delete'
+cp "$pf" "$pf.1"; bash -c ". '$F/lib.sh'; . '$P/fleet-lib.sh'; confine_pin '$pf' web prod"
+is "confining twice changes nothing" "$(cmp -s "$pf" "$pf.1" && echo same)" same
 rm -f "$LOCAL"
 
 # ---------------------------------------------------------------- the watcher checks that prod still works

@@ -10,7 +10,7 @@ frame ─► ⏸ brief PR ─► spec ─► ⏸ spec PR ─► security ─► 
 ## Where things live
 
 - `.claude/skills/factory/` is the conductor: the stage order, the handoffs, the checkpoint pull requests, release mode and hotfix mode, and its scripts (`provision`, `branch`, `gate`, `land`, `checkpoint`, `release`, `forward-port`, and the brakes `attempt`, `lock`, `timer`, `sast`, the static security scan, and `manifests`, which keeps what a product deploys inside its own namespaces). The gates are code in `scripts/gate.sh`: a run cannot pass by saying it did.
-- `.claude/skills/platform/` is production: Flux on Rancher Desktop synced from the private fleet repo (`factory.toml` `fleet_repo`), a registry in the cluster, and its scripts (`bootstrap`, `onboard`, `promote`, `watch`, `bot`).
+- `.claude/skills/platform/` is production: Flux on Rancher Desktop synced from the private fleet repo (`factory.toml` `fleet_repo`), a registry in the cluster, and its scripts (`bootstrap`, `onboard`, `promote`, `watch`, `bot`, and `confine`). Flux applies each product as a deployer that is admin only in the product's own namespace.
 - `tests/` holds the factory's own tests: `bash tests/run.sh` (it also runs `tests/contract_test.py`, which checks that the conductor's stage table, `gate.sh`, the skills, the seats, the guard, the settings and `docs/SKILL-MAP.md` agree) and `python3 tests/guard_test.py`. Run both after changing a script or the guard; CI does.
 - `.claude/skills/` also holds one skill per stage and the discipline skills they use. Most are blended from `vendor/`; `docs/SKILL-MAP.md` says what came from where.
 - `.claude/agents/`: `stage-runner` (runs one stage in a fresh context), and the seats `reviewer`, `cold-reader`, `adversary`, `security-architect`, `scorer`.
