@@ -22,8 +22,15 @@ need_sections() {
   for h in "$@"; do grep -qiE "^#+[[:space:]]*${h}[[:space:]]*\$" "$f" || missing="$missing, $h"; done
   [ -z "$missing" ] || fail "$(basename "$f") is missing section(s): ${missing#, }"
 }
-# section <file> <heading>: the body under a heading, up to the next heading.
-section() { awk -v h="$2" 'tolower($0) ~ "^#+[ \t]*" tolower(h) {on=1; next} /^#/ {on=0} on' "$1"; }
+# section <file> <heading>: the body under a heading, up to the next heading of the same or a
+# higher level, so its subheadings (### groups under ## Mandatory controls) stay inside it.
+section() {
+  awk -v h="$2" '
+    /^#+[ \t]/ { match($0, /^#+/); lvl = RLENGTH
+      if (on && lvl <= lev) on = 0
+      if (!on && tolower($0) ~ "^#+[ \t]*" tolower(h)) { on = 1; lev = lvl; next } }
+    on' "$1"
+}
 # changed <path>: the stage rewrote this file on its branch. A stale file from an earlier idea
 # or an earlier cycle must not pass for this run's work.
 changed() {
@@ -291,9 +298,11 @@ verify)
       || fail "verify-report.md cites decisions.tsv row $r, which is not a ruling (row 1 is the first after the header; its why starts 'Ruling:')"
   done
   t=$(tmp_cites "$f" "$fd/evidence/verify/walkthrough.md"); [ -z "$t" ] || fail "verify-report.md cites temp files, which nobody can replay: $t. Copy each proof under .factory/evidence/verify/ and cite that path"
-  open=$(tickets_json | jq '[.[] | select(.state == "OPEN")] | length')
+  # A ticket the human deferred (factory:gave-up, as the build loop skips it) is not work this release waits on;
+  # ship names it in Attention.
+  open=$(tickets_json | jq '[.[] | select(.state == "OPEN") | select(([.labels[].name] | index("factory:gave-up")) == null)] | length')
   if [ "$verdict" = VERIFIED ]; then
-    [ "$open" = 0 ] || fail "verdict is VERIFIED but $open factory:ticket issue(s) are open"
+    [ "$open" = 0 ] || fail "verdict is VERIFIED but $open factory:ticket issue(s) are open (and not factory:gave-up)"
     walkthrough
     check_green
   else

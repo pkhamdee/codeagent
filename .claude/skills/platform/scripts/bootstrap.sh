@@ -235,9 +235,11 @@ YAML
     "Every product gets nosniff, a referrer policy, HSTS when TLS is on, and at most $(cfg platform_inflight_per_host 256) requests in flight per host, from Traefik's $ep entry point."
 fi
 baseline_mw=""
+# Indented to sit under ports.<entry point>.http inside valuesContent (10 spaces). At 6 it parsed as
+# ports.middlewares, which Traefik ignores: the baseline was never applied (bangkok-weather-lite verify).
 [ "$(cfg platform_baseline on)" = on ] && baseline_mw="
-      middlewares:
-        - kube-system-platform-baseline@kubernetescrd"
+          middlewares:
+            - kube-system-platform-baseline@kubernetescrd"
 
 # ---------------------------------------------------------------- HTTPS
 # Written every time, so a change here reaches a cluster that is already set up. No change, no pull request.
