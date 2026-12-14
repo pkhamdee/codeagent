@@ -19,6 +19,8 @@ PROJ = TMP / "proj"; PROJ.mkdir()
 (PROJ / "learnings").mkdir()
 MARKED = TMP / "marked.md"; MARKED.write_text("🤖 codeagent: notes\n")
 UNMARKED = TMP / "unmarked.md"; UNMARKED.write_text("notes\n")
+(PROJ / "rel-marked.md").write_text("> 🤖 codeagent · written by the factory\n")   # relative to the agent's cwd (PROJ)
+(PROJ / "rel-unmarked.md").write_text("notes\n")
 CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", f"git -C {W}/x commit -m a", 0),
     ("stage-runner", "Bash", f"git -C {W}/x push origin b", 2),
@@ -29,6 +31,10 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", "gh issue comment 3 -R o/x --body '🤖 codeagent: from #2'", 0),
     ("stage-runner", "Bash", f"gh issue comment 3 -R o/x --body-file {MARKED}", 0),
     ("stage-runner", "Bash", f"gh issue comment 3 -R o/x --body-file {UNMARKED}", 2),
+    ("stage-runner", "Bash", "gh issue create -R o/x --title t --body-file rel-marked.md", 0),      # the agent's cwd, not the hook's
+    ("stage-runner", "Bash", "gh issue create -R o/x --title t --body-file rel-unmarked.md", 2),
+    ("stage-runner", "Bash", 'gh issue create -R o/x --title t --body "$(cat rel-marked.md)"', 0),
+    ("stage-runner", "Bash", 'gh issue create -R o/x --title t --body "$(cat rel-unmarked.md)"', 2),
     ("stage-runner", "Bash", "gh pr create -R o/x", 2),
     ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/gate.sh build {W}/x b 3", 0),
     ("stage-runner", "Bash", f"bash .claude/skills/factory/scripts/sast.sh {W}/x diff", 0),   # reads only

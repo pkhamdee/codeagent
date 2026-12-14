@@ -100,7 +100,7 @@ record() {
   grep -qE '^Verdict:[[:space:]]*(APPROVED|RULED)[[:space:]]*$' "$rv" \
     || fail "$name needs a line 'Verdict: APPROVED', or 'Verdict: RULED' when rulings closed the open findings after the last round"
   # The round cap is counted in the record, so a fifth round cannot pass as a third.
-  cap=$(cfg max_fix_rounds 3); [ "$(rigor "$clone")" = low ] && cap=$(cfg low_rigor_fix_rounds 1)
+  cap=$(cfg max_fix_rounds 3); [ "$(rigor "$clone")" = low ] && cap=$(cfg low_rigor_fix_rounds 2)
   round=$(sed -nE 's/^Round:[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$rv" | head -1)
   [ -n "$round" ] || fail "$name needs a line 'Round: <n>': the fix rounds it took, 0 when the first review approved"
   [ "$round" -le "$cap" ] || fail "$name says Round: $round, past the cap of $cap fix rounds. Stop fixing: rule on each open finding (Verdict: RULED)"
@@ -121,7 +121,16 @@ record() {
   rsha=$(sed -nE 's/^Reviewed:[[:space:]]*([0-9a-f]{7,40})[[:space:]]*$/\1/p' "$rv" | head -1)
   [ -n "$rsha" ] && git -C "$clone" merge-base --is-ancestor "$rsha" HEAD 2>/dev/null \
     || fail "$name needs a line 'Reviewed: <sha>' naming a commit on this branch (the last one the reviewer saw)"
-  after=$(git -C "$clone" diff --name-only "$rsha" HEAD | grep -vE '^\.factory/(reviews/|evidence/|decisions\.tsv$)' | head -5)
+  # What this branch changed after the review: its own commits, and what a merge resolved by hand. A
+  # clean merge of the base (worktree.sh sync, after a ticket built beside it landed) brings only code
+  # reviewed in its own pull request. A merge of anything else counts in full.
+  local ob="origin/${base:-$(default_branch "$clone")}"
+  after=$( { git -C "$clone" log --no-merges --format= --name-only "$rsha..HEAD" "^$ob"
+             for m in $(git -C "$clone" log --merges --format=%H "$rsha..HEAD" "^$ob"); do
+               if git -C "$clone" merge-base --is-ancestor "$m^2" "$ob" 2>/dev/null; then
+                 git -C "$clone" show --cc --format= --name-only "$m"
+               else git -C "$clone" diff --name-only "$m^1" "$m"; fi
+             done; } | grep -v '^$' | sort -u | grep -vE '^\.factory/(reviews/|evidence/|decisions\.tsv$)' | head -5)
   [ -z "$after" ] || fail "code changed after $name ($rsha): $(echo $after). Get the change reviewed, then record the new sha."
 }
 # walkthrough: what the human watches at checkpoint 4. One section per done predicate, written on

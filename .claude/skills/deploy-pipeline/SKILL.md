@@ -61,7 +61,7 @@ Flux applies a product's manifests with the cluster's own rights, so the gate ho
 - waits up to 60 seconds for the health endpoint;
 - takes the base URL as its only argument (`http://...` on a laptop, `https://...` on a server) and never assumes a host;
 - fetches the main page and checks text a user would see;
-- exercises the one most important path the brief's Done means names, the way `VERIFY.md` drives it, without changing real data (the platform reruns it against prod every half hour). A path that needs an external service the environment cannot reach is checked as far as the product's own surface goes; say so in a comment;
+- exercises the one most important path the brief's Done means names, the way `VERIFY.md` drives it, without changing real data (the platform reruns it against prod every half hour). A path that needs an external service the environment cannot reach is checked as far as the product's own surface goes; say so in a comment. The smoke test proves the deployment, not a third party: when the product answers an upstream outage with its own designed page (an Unavailable page, a cached reading), that page passes, so a provider's outage during a prod promotion does not roll the release back;
 - prints one line per check and `smoke ok: <url>` at the end.
 
 Run it against your `:try` container to prove it can pass. Then break something on purpose (wrong text), see it fail, and restore it.

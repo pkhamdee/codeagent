@@ -59,7 +59,7 @@ For each `INCONCLUSIVE`, file a ticket that makes it verifiable (a missing fixtu
 
 Polish that the brief does not require is not a ticket. Write it under Notes for the human.
 
-A surviving finding that does not break the brief's intent may be ruled instead of ticketed, never just noted: log the ruling (`Ruling: <why it ships as is>. If wrong: <cost>`) and put `Ruled: row <r>` under its heading. The ship stage must name every ruled row in the release note's Attention, so the human sees it before production. A proof must be replayable: commit the script or input under `.factory/evidence/verify/` and cite that path, never `/tmp`. The gate refuses a finding with neither line, and a temp path.
+A surviving finding that does not break the brief's intent may be ruled instead of ticketed, never just noted. A ruling that says the platform absorbs it ("Traefik stops this") is a claim: run the same attack against dev and cite that run, or ticket it. Then log the ruling (`Ruling: <why it ships as is>. If wrong: <cost>`) and put `Ruled: row <r>` under its heading. The ship stage must name every ruled row in the release note's Attention, so the human sees it before production. A proof must be replayable: commit the script or input under `.factory/evidence/verify/` and cite that path, never `/tmp`. The gate refuses a finding with neither line, and a temp path.
 
 ## 6. Record the walkthrough
 
