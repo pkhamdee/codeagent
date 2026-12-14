@@ -85,11 +85,32 @@ $(echo "$out" | tail -40)"
 }
 # record <file> <name> <what to do when missing>: a review record with a verdict, for the code being
 # landed: its Reviewed sha is on this branch and no product code or check changed after it.
+# tmp_cites <file>...: proofs that point at a temp path, which nobody can replay once the run is gone.
+tmp_cites() { grep -noE '(/private)?/tmp/[^[:space:]`"'"'"')]+\.[A-Za-z0-9]+|/var/folders/[^[:space:]`"'"'"')]+' "$@" 2>/dev/null | head -5; }
 record() {
-  local rv=$1 name=$2 rsha after
+  local rv=$1 name=$2 rsha after round cap ruled bad n k t
   [ -f "$rv" ] || fail ".factory/reviews/$(basename "$rv") does not exist: $3"
   grep -qE '^Verdict:[[:space:]]*(APPROVED|RULED)[[:space:]]*$' "$rv" \
     || fail "$name needs a line 'Verdict: APPROVED', or 'Verdict: RULED' when rulings closed the open findings after the last round"
+  # The round cap is counted in the record, so a fifth round cannot pass as a third.
+  cap=$(cfg max_fix_rounds 3)
+  round=$(sed -nE 's/^Round:[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$rv" | head -1)
+  [ -n "$round" ] || fail "$name needs a line 'Round: <n>': the fix rounds it took, 0 when the first review approved"
+  [ "$round" -le "$cap" ] || fail "$name says Round: $round, past the cap of $cap fix rounds. Stop fixing: rule on each open finding (Verdict: RULED)"
+  # A ruling parks a finding somewhere a later run will meet it, never on the builder's word alone.
+  if grep -qE '^Verdict:[[:space:]]*RULED' "$rv"; then
+    ruled=$(grep -E '^Ruled:' "$rv")
+    [ -n "$ruled" ] || fail "$name is RULED but has no 'Ruled: <finding> -> #<issue>' or '-> carry.<key>' line, one per open finding"
+    bad=$(echo "$ruled" | grep -vE -- '-> *(#[0-9]+|carry\.[A-Za-z0-9_.-]+)[[:space:]]*$' | head -3)
+    [ -z "$bad" ] || fail "$name: each 'Ruled:' line must end '-> #<issue>' (where it will be fixed) or '-> carry.<key>' (the carried fact that owns it): $bad"
+    for n in $(echo "$ruled" | sed -nE 's/.*-> *#([0-9]+)[[:space:]]*$/\1/p'); do
+      gh issue view "$n" -R "$repo" --json number >/dev/null 2>&1 || fail "$name cites #$n, which is not an issue in $repo"
+    done
+    for k in $(echo "$ruled" | sed -nE 's/.*-> *(carry\.[A-Za-z0-9_.-]+)[[:space:]]*$/\1/p'); do
+      [ -n "$(ledger "$clone" get "$k" 2>/dev/null)" ] || fail "$name cites $k, which the ledger does not hold. Hand the fact back under Carry; the conductor records it"
+    done
+  fi
+  t=$(tmp_cites "$rv"); [ -z "$t" ] || fail "$name cites temp files, which nobody can replay: $t. Copy each proof under .factory/evidence/ and cite that path"
   rsha=$(sed -nE 's/^Reviewed:[[:space:]]*([0-9a-f]{7,40})[[:space:]]*$/\1/p' "$rv" | head -1)
   [ -n "$rsha" ] && git -C "$clone" merge-base --is-ancestor "$rsha" HEAD 2>/dev/null \
     || fail "$name needs a line 'Reviewed: <sha>' naming a commit on this branch (the last one the reviewer saw)"
@@ -141,6 +162,17 @@ frame)
 spec)
   need_sections "$fd/spec.md" "Problem" "Solution" "User stories" "Implementation decisions" "Testing decisions" "Out of scope"
   [ -f "$fd/spec-review.md" ] || fail "spec-review.md does not exist (the cold-reader check was not recorded)"
+  # Every item the cold reader raised has a resolution the human can check: what changed, or why not.
+  items=$(awk '/^## Resolution/{exit} /^[0-9]+\. /{sub(/\..*/, ""); print}' "$fd/spec-review.md" | sort -un)
+  [ -n "$items" ] || grep -qiE '^No (findings|questions)\.?[[:space:]]*$' "$fd/spec-review.md" \
+    || fail "spec-review.md has no numbered items from the cold reader (or a line 'No findings.')"
+  res=$(awk '/^## Resolution/{on=1; next} on && /^## /{on=0} on' "$fd/spec-review.md")
+  if [ -n "$items" ]; then
+    [ -n "$res" ] || fail "spec-review.md has no '## Resolution' section"
+    unresolved=$(for n in $items; do echo "$res" | grep -qE "^$n\. \**(Changed|Declined|Answered)\**[:.]" || printf ' %s' "$n"; done)
+    [ -z "$unresolved" ] || fail "spec-review.md's Resolution does not settle item(s)$unresolved. Give each a line '<n>. Changed: <what>', '<n>. Declined: <why>' or '<n>. Answered: <where>'"
+  fi
+  echo "DECLINED $(echo "$res" | grep -cE '^[0-9]+\. \**Declined')"
   [ -f "$clone/GLOSSARY.md" ] || fail "GLOSSARY.md does not exist at the product root"
   committed; changed .factory/spec.md; changed .factory/spec-review.md ;;
 security)
@@ -213,6 +245,10 @@ $scan_out"
     ok="high"; [ "$level" = medium ] && ok="medium|high"   # a deeper look than needed also counts
     grep -qE "^Risk:[[:space:]]*($ok)[[:space:]]*\$" "$rr" \
       || fail "the change is RISK $level ($why), but .factory/reviews/issue-$ticket-risk.md does not say 'Risk: $level'. Have $seat look at it for that level."
+    # The second look covers what made the change risky: every path risk.sh named.
+    unseen=$(echo "$risk" | sed 1d | grep -E '^(high|medium):' | sed -E 's/^.*: //' | tr ' ' '\n' | grep . \
+      | while IFS= read -r p; do grep -qF "$p" "$rr" || echo "$p"; done | head -8 | tr '\n' ' ')
+    [ -z "$unseen" ] || fail ".factory/reviews/issue-$ticket-risk.md does not name $unseen: risk.sh graded the change for these paths, so $seat must say what it tried against each"
   fi
   # The security review outranks the spec and the ticket: departing from a required control is the
   # human's call (CLAUDE.md rule 2), made at a checkpoint and passed on as Human direction.
@@ -237,6 +273,16 @@ verify)
   verdict=$(sed -nE 's/^Verdict:[[:space:]]*(VERIFIED|NOT VERIFIED|INCONCLUSIVE)[[:space:]]*$/\1/p' "$f" | head -1)
   [ -n "$verdict" ] || fail "verify-report.md needs a line 'Verdict: VERIFIED', 'Verdict: NOT VERIFIED' or 'Verdict: INCONCLUSIVE'"
   committed
+  # Each finding that survived the adversaries goes somewhere: a ticket, or a logged ruling the
+  # release note will name. A note in the report is neither.
+  bad=$(awk '/^## Interrogation/{on=1; next} on && /^## /{on=0} on' "$f" \
+    | awk '/^### /{if (t != "" && !ok) print t; t=$0; ok=0; next} /^(Ticket: #[0-9]+|Ruled: row [0-9]+)/{ok=1} END{if (t != "" && !ok) print t}')
+  [ -z "$bad" ] || fail "verify-report.md: each finding under Interrogation (one '### ' heading each) needs a line 'Ticket: #<n>' or 'Ruled: row <r>' (its row in decisions.tsv). Without one: $bad"
+  for r in $(sed -nE 's/^Ruled: row ([0-9]+).*/\1/p' "$f"); do
+    awk -F'\t' -v r="$r" 'NR == r + 1 && $4 ~ /Ruling/ {f=1} END{exit !f}' "$fd/decisions.tsv" 2>/dev/null \
+      || fail "verify-report.md cites decisions.tsv row $r, which is not a ruling (row 1 is the first after the header; its why starts 'Ruling:')"
+  done
+  t=$(tmp_cites "$f" "$fd/evidence/verify/walkthrough.md"); [ -z "$t" ] || fail "verify-report.md cites temp files, which nobody can replay: $t. Copy each proof under .factory/evidence/verify/ and cite that path"
   open=$(tickets_json | jq '[.[] | select(.state == "OPEN")] | length')
   if [ "$verdict" = VERIFIED ]; then
     [ "$open" = 0 ] || fail "verdict is VERIFIED but $open factory:ticket issue(s) are open"
@@ -290,6 +336,14 @@ ship)
     echo "$attention" | grep -qE "#$n([^0-9]|\$)" || unnamed="$unnamed #$n"
   done
   [ -z "$unnamed" ] || fail "RELEASE.md's Attention section does not name the high-risk ticket(s)$unnamed. Name each, with what made it high-risk (its .factory/reviews/issue-<n>-risk.md) and what the adversary tried."
+  # Every finding verify ruled on instead of ticketing is in front of the human.
+  unnamed=$(sed -nE 's/^Ruled: row ([0-9]+).*/\1/p' "$fd/verify-report.md" 2>/dev/null \
+    | while read -r r; do echo "$attention" | grep -qE "row $r([^0-9]|\$)" || printf ' %s' "$r"; done)
+  [ -z "$unnamed" ] || fail "RELEASE.md's Attention section does not name the verify finding(s) ruled at decisions.tsv row(s)$unnamed. Name each as 'row <r>', with what it is and why it ships"
+  # Nothing is left parked in a carried fact with no issue to fix it.
+  parked=$(grep -E '^carry\.' "$fd/ledger" 2>/dev/null | grep -iE 'parked|belongs in (a|the) (build |later )?ticket|for a later ticket|follow-up' | grep -vE '#[0-9]+' | cut -c1-120)
+  [ -z "$parked" ] || fail "a carried fact parks work with no issue to do it. File the issue (or have the human rule on it) and name its number in the fact:
+$parked"
   # Every required security control the product does not meet, by the human's direction, is named too.
   unnamed=$(awk -F'\t' '$6 == "against-control" {print substr($3, 1, 40)}' "$fd/decisions.tsv" 2>/dev/null \
     | while IFS= read -r d; do echo "$attention" | grep -qF "$d" || echo "  $d"; done)

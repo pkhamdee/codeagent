@@ -5,6 +5,8 @@
 #   merge the PR (or approve it, when a ruleset requires that)  -> approved
 #   comment "/revise <notes>"        -> run the stage again with the notes
 #   comment "/accept-risk <reason>"  -> recorded; the merge that follows accepts the risk
+#   comment "/build <ids>"           -> (security) recorded; the merge that follows builds those
+#                                       advisories too, e.g. "/build A1, A4"
 #   comment "/reject <notes>"        -> (production) the notes become tickets; close the PR
 #   close the PR (or "/stop")        -> stop the line
 #
@@ -14,7 +16,7 @@
 # Only comments newer than --since count, so an answered /revise is not read twice.
 #
 # Prints the outcome on the first line, then the human's words verbatim:
-#   MERGED              (followed by any /accept-risk text)
+#   MERGED              (followed by any /accept-risk text, then a line "BUILD <ids>" per /build)
 #   REVISE <comment-id> (followed by the notes, then any inline review comments as path:line: text)
 #   REJECTED <comment-id>
 #   STOPPED
@@ -38,7 +40,7 @@ fi
 
 commands() { # an approver's slash commands newer than --since, as "<id>\t<command>\t<text>"
   gh api "repos/$repo/issues/$pr/comments" --paginate \
-    --jq ".[] | select(.id > $since) | select((.user.login | ascii_downcase) as \$u | $allowed | index(\$u)) | select(.body | test(\"^\\\\s*/(revise|reject|accept-risk|stop)\\\\b\")) | [(.id|tostring), (.body | capture(\"^\\\\s*/(?<c>[a-z-]+)\").c), (.body | sub(\"^\\\\s*/[a-z-]+\\\\s*\"; \"\"))] | @tsv"
+    --jq ".[] | select(.id > $since) | select((.user.login | ascii_downcase) as \$u | $allowed | index(\$u)) | select(.body | test(\"^\\\\s*/(revise|reject|accept-risk|build|stop)\\\\b\")) | [(.id|tostring), (.body | capture(\"^\\\\s*/(?<c>[a-z-]+)\").c), (.body | sub(\"^\\\\s*/[a-z-]+\\\\s*\"; \"\"))] | @tsv"
 }
 inline() { # an approver's inline review comments, newer than --since by time of the /revise
   gh api "repos/$repo/pulls/$pr/comments" --paginate \
@@ -56,6 +58,7 @@ outcome() {
       is_approver "$by" || { echo "VIOLATION $by"; return 0; }
       echo "MERGED"
       echo "$cmds" | awk -F'\t' '$2=="accept-risk"' | while IFS=$'\t' read -r id cmd text; do words "$text"; done
+      echo "$cmds" | awk -F'\t' '$2=="build"' | while IFS=$'\t' read -r id cmd text; do echo "BUILD $(words "$text" | head -1)"; done
       return 0 ;;
     CLOSED)
       line=$(echo "$cmds" | awk -F'\t' '$2=="reject"' | tail -1)

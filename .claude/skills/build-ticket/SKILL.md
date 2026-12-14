@@ -56,13 +56,13 @@ First run the security scan on what your branch adds, from the factory root: `ba
 Write the review package to a temp file, so the diff never enters your context:
 
 ```bash
-gh issue view <n> -R <repo> --json title,body --jq '"# " + .title + "\n\n" + .body' > /tmp/ticket-<n>.md
-git -C <product> log --format='%h %s%n%b' $BASE..HEAD > /tmp/review-<n>.txt
-git -C <product> diff --stat  $BASE..HEAD >> /tmp/review-<n>.txt
-git -C <product> diff -U10    $BASE..HEAD >> /tmp/review-<n>.txt
+gh issue view <n> -R <repo> --json title,body --jq '"# " + .title + "\n\n" + .body' > <product>/.factory/out/ticket-<n>.md
+git -C <product> log --format='%h %s%n%b' $BASE..HEAD > <product>/.factory/out/review-<n>.txt
+git -C <product> diff --stat  $BASE..HEAD >> <product>/.factory/out/review-<n>.txt
+git -C <product> diff -U10    $BASE..HEAD >> <product>/.factory/out/review-<n>.txt
 ```
 
-Start the `reviewer` agent with three paths and nothing else: `/tmp/ticket-<n>.md`, `.factory/spec.md`, and the review package. Do not tell it what you think of the code, and never tell it what not to flag.
+Start the `reviewer` agent with three paths and nothing else: `.factory/out/ticket-<n>.md`, `.factory/spec.md`, and the review package. Do not tell it what you think of the code, and never tell it what not to flag.
 
 When the review returns:
 
@@ -76,34 +76,38 @@ Keep the review on record. After each round, save the reviewer's final report to
 
 ```
 Verdict: APPROVED
+Round: <fix rounds so far: 0 when the first review approved>
 Reviewed: <the sha the reviewer saw: git rev-parse HEAD at that moment>
 ```
 
-`Verdict: RULED` when findings stayed open after the last round and you ruled on each; list those rulings in the file. The gate reads both lines and refuses when product code changed after the reviewed sha, so a fix made after the last review needs another review round, or it does not land. Commits that touch only the review record, the decision log, or `.factory/evidence/` may follow. `check.sh` is not among them: it decides whether you pass, so it is reviewed too.
+`Verdict: RULED` when findings stayed open after the last round and you ruled on each. List each as a line `Ruled: <the finding> -> #<issue>`, naming the open issue where it will be fixed (file one if none exists), or `-> carry.<key>` for a fact you hand back under Carry, which the conductor records before it gates. "Harmless" is not a destination: if nothing will fix it, it goes to an issue so the human sees it. The gate reads both lines and refuses when product code changed after the reviewed sha, so a fix made after the last review needs another review round, or it does not land. Commits that touch only the review record, the decision log, or `.factory/evidence/` may follow. `check.sh` is not among them: it decides whether you pass, so it is reviewed too.
 
-Three fix rounds at most. If findings are still open after the third, rule on each: fix the load-bearing ones the smallest way, park the rest with a ruling in the decision log.
+Three fix rounds at most (`max_fix_rounds`): the gate refuses `Round:` above it. If findings are still open after the third, rule on each: fix the load-bearing ones the smallest way, park the rest with a ruling in the decision log.
 
 ## 5. A second look for a risky change
 
 Your branch merges on the reviewer's word alone unless the change is risky. Grade it once the review is clean, from the factory root:
 
 ```bash
-bash .claude/skills/factory/scripts/risk.sh <clone> <n> [base] > /tmp/risk-<n>.txt
+bash .claude/skills/factory/scripts/risk.sh <clone> <n> [base] > <clone>/.factory/out/risk-<n>.txt
 ```
 
 The first line is `RISK low`, `RISK medium` or `RISK high`; the rest are the reasons. The gate grades it again with the same script, so a level you disagree with is not yours to lower. Log a ruling with your reason, and the retro takes it from there.
 
 - **low:** nothing more. Go to 6.
-- **medium:** start a second fresh `reviewer` with four paths: the ticket, the spec, the review package, and `/tmp/risk-<n>.txt`. It reviews the whole diff, looking hardest at the reasons. Treat its findings as in section 4.
-- **high:** make a working copy for an adversary, `git -C <product> worktree add /tmp/adversary-<n> HEAD`, and start the `adversary` seat with that path, the ticket as the intent, and `/tmp/risk-<n>.txt` as its angle of attack: break what made this change risky. Give it, word for word, every test that was refused earlier. Each break it proves is an Important finding. Fix it test-first, get the fix reviewed (section 4), then send the adversary at the new code. Afterwards `git -C <product> worktree remove --force /tmp/adversary-<n>`.
+- **medium:** start a second fresh `reviewer` with four paths: the ticket, the spec, the review package, and `.factory/out/risk-<n>.txt`. It reviews the whole diff, looking hardest at the reasons. Treat its findings as in section 4.
+- **high:** make a working copy for an adversary, `git -C <product> worktree add /tmp/adversary-<n> HEAD`, and start the `adversary` seat with that path, the ticket as the intent, and `.factory/out/risk-<n>.txt` as its angle of attack: break what made this change risky. Give it, word for word, every test that was refused earlier. Each break it proves is an Important finding. Fix it test-first, get the fix reviewed (section 4), then send the adversary at the new code. Afterwards `git -C <product> worktree remove --force /tmp/adversary-<n>`.
 
 Save the last report to `.factory/reviews/issue-<n>-risk.md`, with these lines at its top:
 
 ```
 Risk: <the level risk.sh printed>
 Verdict: APPROVED
+Round: <n>
 Reviewed: <the sha it saw>
 ```
+
+The report names every path `risk.sh` listed, with what was tried against it: the gate refuses one that skips a path. A proof it ran must be replayable after the run: copy each script or input from the adversary's worktree to `.factory/evidence/issue-<n>/` and cite that path. The gate refuses a record that cites `/tmp` or another temp path.
 
 `APPROVED` means the second reviewer approved, or the adversary proved no break. `RULED` means you ruled on each finding left open after three rounds, listed in the file. As in section 4, a code change after that sha needs another look.
 
