@@ -376,6 +376,9 @@ git -C "$C" checkout -q main; git -C "$C" merge -q --ff-only factory/verify-1; g
 bash "$F/branch.sh" "$C" factory/verify-2 >/dev/null
 printf '# Verification report\n\nVerdict: VERIFIED\ncycle 2\n' > "$C/.factory/verify-report.md"; commit "$C" "report 2"
 has "an earlier cycle's walkthrough does not count" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "walkthrough.md was not written on this branch"
+# bangkok-weather-lite: the human deferred a ticket ("defer it"); the build loop skips factory:gave-up, so verify must too.
+db "d['issues'].append({'repo':'$R','number':8,'state':'OPEN','title':'deferred','labels':[{'name':'factory:ticket'},{'name':'factory:gave-up'}],'body':''})"
+hasnt "a deferred ticket does not hold VERIFIED back" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "issue(s) are open"
 printf '# Verification report\n\nVerdict: NOT VERIFIED\n' > "$C/.factory/verify-report.md"; commit "$C" "not verified"
 db "d['issues'].append({'repo':'$R','number':9,'state':'OPEN','title':'fix','labels':[{'name':'factory:ticket'}],'body':''})"
 hasnt "NOT VERIFIED needs no walkthrough" "$(bash "$F/gate.sh" verify "$C" factory/verify-2 2>&1)" "walkthrough"
@@ -730,6 +733,29 @@ python3 "$SP" record "$RR" other finding-escaped "#19 was raised in the #7 revie
 is "rows are kept with a header" "$(wc -l < "$K/learnings/scores.tsv" | tr -d ' ')" 3
 has "a failing grade is marked" "$(tail -1 "$K/learnings/scores.tsv")" "	0	no	#19 was raised"
 has "the trend gives the pass rate across products" "$(python3 "$SP" trend)" "Reviews catch what verification would [build]: 1/2 pass; recent: demo=rigorous, other=finding-escaped"
+
+# ---------------------------------------------------------------- platform: the baseline reaches Traefik's entry point
+# bootstrap.sh's Traefik values, as Helm would read them: the middleware must sit under ports.<ep>.http.
+traefik_mw() { python3 - "$ROOT/.claude/skills/platform/scripts/bootstrap.sh" <<'PY'
+import json, re, subprocess, sys
+src = open(sys.argv[1]).read()
+mw = re.search(r'baseline_mw="(\n.*?)"', src, re.S).group(1)
+def load(text):
+    try:
+        import yaml; return yaml.safe_load(text)
+    except ImportError:
+        return json.loads(subprocess.run(["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
+                                         input=text, capture_output=True, text=True, check=True).stdout)
+for body in re.findall(r'traefik-config\.yaml" <<YAML\n(.*?)\nYAML\n', src, re.S):
+    doc = load(body.replace("$baseline_mw", mw).replace("$TLS_RESOLVER", "le"))
+    ports = load(doc["spec"]["valuesContent"])["ports"]
+    ep = "websecure" if "websecure" in ports else "web"
+    print(ep, ((ports[ep] or {}).get("http") or {}).get("middlewares"), "stray" if "middlewares" in ports else "")
+PY
+}
+out=$(traefik_mw 2>&1)
+is "both Traefik configs put the baseline under the entry point's http" "$out" "web ['kube-system-platform-baseline@kubernetescrd'] 
+websecure ['kube-system-platform-baseline@kubernetescrd'] "
 
 echo "scripts: $pass pass, $fail fail"
 [ "$fail" = 0 ]

@@ -298,9 +298,11 @@ verify)
       || fail "verify-report.md cites decisions.tsv row $r, which is not a ruling (row 1 is the first after the header; its why starts 'Ruling:')"
   done
   t=$(tmp_cites "$f" "$fd/evidence/verify/walkthrough.md"); [ -z "$t" ] || fail "verify-report.md cites temp files, which nobody can replay: $t. Copy each proof under .factory/evidence/verify/ and cite that path"
-  open=$(tickets_json | jq '[.[] | select(.state == "OPEN")] | length')
+  # A ticket the human deferred (factory:gave-up, as the build loop skips it) is not work this release waits on;
+  # ship names it in Attention.
+  open=$(tickets_json | jq '[.[] | select(.state == "OPEN") | select(([.labels[].name] | index("factory:gave-up")) == null)] | length')
   if [ "$verdict" = VERIFIED ]; then
-    [ "$open" = 0 ] || fail "verdict is VERIFIED but $open factory:ticket issue(s) are open"
+    [ "$open" = 0 ] || fail "verdict is VERIFIED but $open factory:ticket issue(s) are open (and not factory:gave-up)"
     walkthrough
     check_green
   else
