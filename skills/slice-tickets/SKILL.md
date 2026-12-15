@@ -42,7 +42,7 @@ Size the slicing by the brief's Rigor (`## Rigor`, first word). **Low**: three t
 - Prefactoring that makes a later ticket easy is its own ticket, placed first.
 - A wide mechanical change that cannot land green in one slice runs as expand, migrate in batches, contract, each a ticket.
 
-Give each ticket its blocking edges: only the tickets that truly gate it. Fewer edges means the line keeps moving when one ticket is given up on.
+Give each ticket its blocking edges: only the tickets that truly gate it. Unblocked tickets build at the same time, so every edge you add makes the line wait. After the walking skeleton, most tickets need only the skeleton. A ticket is blocked by another only when it reads a file, an interface or a behavior that ticket creates. "It comes later in the story" is not a reason: the release polish documents what the skeleton and the spec already fix, so it waits for the skeleton, not for every feature. For each edge, write a line `Blocked by #<n>: <what this ticket takes from it>` in the ticket body; the gate refuses an edge without one.
 
 ## 4. Pin what the spec implies
 
@@ -67,6 +67,8 @@ Leave `--blocked-by` out for a ticket with no blockers. The first ticket you cre
 
 ## What to build
 The end-to-end behavior this ticket makes work, from the user's point of view.
+
+Blocked by #<n>: <the file, interface or behavior this ticket takes from it>   (one line per edge; none for no blockers)
 
 ## Interfaces
 - Consumes: what it uses from earlier tickets, with exact names and types.

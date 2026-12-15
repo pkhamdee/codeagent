@@ -132,6 +132,14 @@ has "the frame gate says the rigor it read" "$(bash "$F/gate.sh" frame "$C" fact
 db "d['issues'].append({'repo':'$R','number':40,'state':'OPEN','title':'spec','labels':[{'name':'factory:spec'}],'body':''})"
 mkdir -p "$C/.factory/out"; printf '41\n42\n43\n44\n' > "$C/.factory/out/tickets.txt"
 has "a low-rigor product gets at most three tickets" "$(bash "$F/gate.sh" tickets "$C" factory/frame 2>&1)" "at most 3 tickets"
+# every blocking edge says what the ticket takes from its blocker, or the two could build at once
+crit='## Acceptance criteria\n- [ ] works'
+db "d['issues'] += [{'repo':'$R','number':n,'state':'OPEN','title':'t%d'%n,'labels':[{'name':'factory:ticket'},{'name':'ready-for-agent'}],'parent':{'number':40},'deps':deps,'body':body} for n,deps,body in [(41,[],'$crit'),(42,[41],'Blocked by #41: the nginx config file it adds a location to\n$crit'),(43,[41,42],'Blocked by #41: the image it serves from\n$crit')]]"
+printf '41\n42\n43\n' > "$C/.factory/out/tickets.txt"
+has "a blocking edge with no reason fails the tickets gate" "$(bash "$F/gate.sh" tickets "$C" factory/frame 2>&1)" "#43: blocked by [42] with no line"
+db "next(i for i in d['issues'] if i['number']==43)['deps'] = [41]"
+has "an edge that names what it needs passes" "$(bash "$F/gate.sh" tickets "$C" factory/frame 2>&1)" "PASS tickets"
+db "d['issues'] = [i for i in d['issues'] if i['number'] not in (41,42,43)]"
 bash "$F/attempt.sh" "$C" unblock >/dev/null; bash "$F/attempt.sh" "$C" spec >/dev/null; bash "$F/attempt.sh" "$C" spec >/dev/null
 out=$(bash "$F/attempt.sh" "$C" spec); is "and two attempts per stage" "$?" 3
 bash "$F/attempt.sh" "$C" unblock >/dev/null
@@ -288,7 +296,7 @@ has "a large change is medium" "$(grade 'seq 1 500 > src/big.py')" "medium: 500 
 hasnt "a large record is not" "$(grade 'mkdir -p .factory/evidence && seq 1 500 > .factory/evidence/log.txt')" "medium"
 issue '- [x] passwords are hashed (security)'
 out=$(grade 'echo b >> src/app.py'); has "a security criterion is medium" "$out" "medium: ticket #7 has a security criterion: passwords are hashed (security)"; has "not high" "$out" "RISK medium"
-issue "- [x] (security) the page has no script: \`grep -ciE ' on[a-z]+='\` prints 0"
+issue "- [x] (security) the page has no script: \`grep -ciE \\\" on[a-z]+=\\\"\` prints 0"
 out=$(grade 'echo b >> src/app.py' >/dev/null; reviewed; riskrec medium; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1)
 has "a security criterion's words are not paths the risk record must name" "$out" "PASS build"; hasnt "even one that looks like an option" "$out" "conflicting matchers"
 issue '- [x] a'
@@ -782,6 +790,7 @@ is  "the clone stays on main" "$(git -C "$CP" branch --show-current)" main
 is  "add again continues the same copy" "$(bash "$W" "$CP" add issue/1-a)" "$w1"
 ledger "$w1" set carry.1.k "from a worktree"
 is  "a worktree shares the clone's ledger" "$(ledger "$CP" get carry.1.k)" "from a worktree"
+is  "a worktree knows its product's slug" "$(slug_of "$w1")" "$(basename "$CP")"
 echo a > "$w1/a.txt"; commit "$w1" "ticket 1"; echo b > "$w2/b.txt"; commit "$w2" "ticket 2"
 gated "$w1" issue/1-a; gated "$w2" issue/2-b
 out=$(bash "$F/land.sh" "$w1" issue/1-a "ticket 1" "$body" 2>&1); is "the first ticket lands from its worktree" "$?" 0

@@ -16,7 +16,7 @@ set -uo pipefail
 clone=${1:?usage: manifests.sh <clone> <env> [commit] [--baseline]}; env=${2:?usage}; shift 2
 rev=HEAD; baseline=0
 for a in "$@"; do case "$a" in --baseline) baseline=1 ;; *) rev=$a ;; esac; done
-slug=$(basename "$clone"); ns="$slug-$env"
+slug=$(slug_of "$clone"); ns="$slug-$env"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 git -C "$clone" archive "$rev" deploy 2>/dev/null | tar -x -C "$tmp" 2>/dev/null \
   || { echo "manifests: $rev has no deploy/ directory"; exit 1; }
