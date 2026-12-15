@@ -22,6 +22,7 @@ UNMARKED = TMP / "unmarked.md"; UNMARKED.write_text("notes\n")
 STALE = TMP / "stale.md"; STALE.write_text("🤖 codeagent: another product's ticket\n"); os.utime(STALE, (0, 0))
 (PROJ / "rel-marked.md").write_text("> 🤖 codeagent · written by the factory\n")   # relative to the agent's cwd (PROJ)
 (PROJ / "rel-unmarked.md").write_text("notes\n")
+(Path(W) / "x" / "out").mkdir(); (Path(W) / "x" / "out" / "body.md").write_text("🤖 codeagent: notes\n")
 CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", f"git -C {W}/x commit -m a", 0),
     ("stage-runner", "Bash", f"git -C {W}/x push origin b", 2),
@@ -37,6 +38,8 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", "gh issue create -R o/x --title t --body-file rel-unmarked.md", 2),
     ("stage-runner", "Bash", 'gh issue create -R o/x --title t --body "$(cat rel-marked.md)"', 0),
     ("stage-runner", "Bash", 'gh issue create -R o/x --title t --body "$(cat rel-unmarked.md)"', 2),
+    ("stage-runner", "Bash", f"cd {W}/x && gh issue edit 3 -R o/x --body-file out/body.md", 0),   # relative to the cd, not the cwd
+    ("stage-runner", "Bash", f"cd {W}/x && gh issue edit 3 -R o/x --body-file out/none.md", 2),
     ("stage-runner", "Bash", "gh pr create -R o/x", 2),
     ("stage-runner", "Bash", f"bash skills/factory/scripts/gate.sh build {W}/x b 3", 0),
     ("stage-runner", "Bash", f"bash skills/factory/scripts/sast.sh {W}/x diff", 0),   # reads only
@@ -229,5 +232,9 @@ for agent, tool, arg, want in CASES:
     bad += not ok
     if not ok or "-v" in sys.argv:
         print(("ok  " if ok else "BAD ") + f"{r.returncode} (want {want}) [{agent or 'main'}] {tool} {arg[:90]}")
+r = subprocess.run([sys.executable, f"{ROOT}/.claude/hooks/guard.py"], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": 7}}),
+                   capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(PROJ)))
+if r.returncode != 2 or "internal error" not in r.stderr:
+    bad += 1; print(f"BAD {r.returncode} (want 2) a guard that crashes refuses the call")
 print(f"guard: {len(CASES) - bad}/{len(CASES)} pass")
 sys.exit(1 if bad else 0)

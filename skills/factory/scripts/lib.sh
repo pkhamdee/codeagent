@@ -388,9 +388,19 @@ land() {
   if [ -n "$pr" ]; then
     gh pr edit "$pr" -R "$repo" --title "$title" --body-file "$body" >/dev/null
   else
-    url=$(gh pr create -R "$repo" --base "$base" --head "$branch" --title "$title" --body-file "$body") \
-      || { echo "could not open a pull request for $branch"; return 1; }
-    pr=${url##*/}
+    # GitHub answers 502 now and then (hello-word #5's land failed on one), and may have created the
+    # pull request all the same: look for it before trying again.
+    local try=0
+    while :; do
+      url=$(gh pr create -R "$repo" --base "$base" --head "$branch" --title "$title" --body-file "$body" 2>&1) && { pr=${url##*/}; break; }
+      pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null)
+      [ -n "$pr" ] && break
+      try=$((try + 1))
+      if [ $try -ge 3 ] || ! echo "$url" | grep -qE 'HTTP 5[0-9][0-9]|timeout|timed out|connection reset|EOF'; then
+        echo "could not open a pull request for $branch: $(echo "$url" | tail -2)"; return 1
+      fi
+      sleep "${LAND_RETRY_SLEEP:-15}"
+    done
   fi
   if [ "$mode" = --checkpoint ]; then
     gh label create factory:checkpoint -R "$repo" --color d93f0b --description "Waiting for the human: merge to approve, /revise to change, close to stop" --force >/dev/null 2>&1 || true

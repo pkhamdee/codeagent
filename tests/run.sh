@@ -67,6 +67,9 @@ gated "$C" factory/frame
 out=$(bash "$F/land.sh" "$C" factory/frame "frame: brief" "$body" 2>&1); is "land merges a green PR" "$?" 0
 has "the merge is on main" "$(git -C "$C" log --oneline origin/main)" "frame: brief"
 has "land marks the PR description as the factory's" "$(python3 -c "import json;print([p['body'] for p in json.load(open('$FAKE/db.json'))['prs']][-1])")" "🤖 codeagent"
+bash "$F/branch.sh" "$C" issue/9-flaky >/dev/null; echo f > "$C/f.txt"; commit "$C" "flaky"; gated "$C" issue/9-flaky
+touch "$FAKE/502"; out=$(FAKE_502="$FAKE/502" LAND_RETRY_SLEEP=0 bash "$F/land.sh" "$C" issue/9-flaky "flaky github" "$body" 2>&1); is "land survives one 502 from GitHub" "$?" 0
+bash "$F/branch.sh" "$C" main >/dev/null 2>&1
 mark_body "$body"; mark_body "$body"; is "the marker is added once" "$(grep -c 'codeagent' "$body")" 1
 is  "the clone is back on main" "$(git -C "$C" branch --show-current)" main
 
@@ -829,6 +832,19 @@ echo three > "$w3/same.txt"; commit "$w3" "ticket 3"; echo four > "$w4/same.txt"
 gated "$w3" issue/3-c; bash "$F/land.sh" "$w3" issue/3-c "ticket 3" "$body" >/dev/null 2>&1
 out=$(bash "$W" "$CP" sync issue/4-d 2>&1); is "a conflict is not merged" "$?" 1; has "and says so" "$out" "CONFLICT"
 is  "it leaves no merge half done" "$(git -C "$w4" status --porcelain | wc -l | tr -d ' ')" 0
+out=$(bash "$W" "$CP" remove issue/4-d); has "remove keeps a branch that never landed" "$out" "kept the branch"
+is  "its commit is still there" "$(git -C "$CP" log -1 --format=%s issue/4-d)" "ticket 4"
+is  "and its working copy is gone" "$([ -d "$w4" ] || echo gone)" gone
+is  "a landed branch is removed whole" "$(bash "$W" "$CP" remove issue/3-c)" "removed issue/3-c"
+# two tickets that both append to the decision log
+printf 'when\twhat\n' > "$CP/.factory/decisions.tsv"; git -C "$CP" add -A; git -C "$CP" commit -qm "log"; git -C "$CP" push -q origin main
+w5=$(bash "$W" "$CP" add issue/5-e); w6=$(bash "$W" "$CP" add issue/6-f)
+printf 't1\tfive\n' >> "$w5/.factory/decisions.tsv"; echo 5 > "$w5/five.txt"; commit "$w5" "ticket 5"
+printf 't2\tsix\n' >> "$w6/.factory/decisions.tsv"; echo 6 > "$w6/six.txt"; commit "$w6" "ticket 6"
+gated "$w5" issue/5-e; bash "$F/land.sh" "$w5" issue/5-e "ticket 5" "$body" >/dev/null 2>&1
+is  "two tickets' decision rows merge without a runner" "$(bash "$W" "$CP" sync issue/6-f 2>&1)" SYNCED
+is  "both rows are kept, the header once" "$(sort "$w6/.factory/decisions.tsv" | tr '\n' '|')" "t1	five|t2	six|when	what|"
+is  "and nothing is left half merged" "$(git -C "$w6" status --porcelain | wc -l | tr -d ' ')" 0
 
 # ---------------------------------------------------------------- platform: the baseline reaches Traefik's entry point
 # bootstrap.sh's Traefik values, as Helm would read them: the middleware must sit under ports.<ep>.http.
