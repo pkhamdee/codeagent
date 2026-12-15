@@ -67,6 +67,9 @@ gated "$C" factory/frame
 out=$(bash "$F/land.sh" "$C" factory/frame "frame: brief" "$body" 2>&1); is "land merges a green PR" "$?" 0
 has "the merge is on main" "$(git -C "$C" log --oneline origin/main)" "frame: brief"
 has "land marks the PR description as the factory's" "$(python3 -c "import json;print([p['body'] for p in json.load(open('$FAKE/db.json'))['prs']][-1])")" "🤖 codeagent"
+bash "$F/branch.sh" "$C" issue/9-flaky >/dev/null; echo f > "$C/f.txt"; commit "$C" "flaky"; gated "$C" issue/9-flaky
+touch "$FAKE/502"; out=$(FAKE_502="$FAKE/502" LAND_RETRY_SLEEP=0 bash "$F/land.sh" "$C" issue/9-flaky "flaky github" "$body" 2>&1); is "land survives one 502 from GitHub" "$?" 0
+bash "$F/branch.sh" "$C" main >/dev/null 2>&1
 mark_body "$body"; mark_body "$body"; is "the marker is added once" "$(grep -c 'codeagent' "$body")" 1
 is  "the clone is back on main" "$(git -C "$C" branch --show-current)" main
 

@@ -24,6 +24,16 @@ import sys
 import time
 from pathlib import Path
 
+def _crashed(kind, err, tb):
+    """Exit 1 is 'hook error, run the tool anyway'. A guard that crashes must refuse instead: a rule
+    that raised once let every command it was meant to judge through (found in the hello-word run)."""
+    print(f"factory guard: internal error ({kind.__name__}: {err}), so this call is refused. "
+          "Tell the human: the guard needs fixing; this is not a ruling on the command.", file=sys.stderr)
+    os._exit(2)
+
+
+sys.excepthook = _crashed
+
 try:
     call = json.load(sys.stdin)
 except Exception:
@@ -322,7 +332,13 @@ if confined:
         if m and m.group(1) != "-":
             f = Path(os.path.expanduser(m.group(1)))
             if not f.is_absolute():
-                f = Path(call.get("cwd") or os.getcwd()) / f
+                # ... or from the last literal `cd <dir>` before it in the same command (hello-word #6
+                # was refused twice for `cd <clone> && gh issue edit --body-file .factory/out/x.md`).
+                base = Path(call.get("cwd") or os.getcwd())
+                for d in re.findall(r"(?:^|[;&|(]\s*)cd\s+[\"']?([^\s\"';&|)]+)", cmd[:m.start()]):
+                    if "$" not in d and "`" not in d:
+                        base = base / os.path.expanduser(d)
+                f = base / f
             try:
                 text = f.read_text()[:500]
                 # A body file from an earlier run is someone else's ticket (hello-world #22 to #24 went
