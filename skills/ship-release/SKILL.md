@@ -35,6 +35,8 @@ Write `CHANGELOG.md` with one entry for this version: what a user can now do, in
 1. A version the human named (in the idea, or in Carried forward) wins.
 2. The first release is `v0.1.0`.
 3. Otherwise the next version after the newest release tag (`git tag -l 'v*' --sort=-v:refname | grep -vE -- '-rc\.' | head -1`):
+
+Before you write a word about what has been released or deployed, read it from GitHub and save both outputs under `.factory/evidence/ship/`: `gh release list -R <repo>` and `gh api repos/<repo>/deployments --jq '.[] | "\(.environment) \(.ref) \(.created_at)"'`. An environment with no Deployment has never run the product. Do not infer that from a URL, a certificate, or the record.
    - **major** when this release breaks something a user or an operator relies on: a removed or renamed route or page, a changed response a client parses, a removed or renamed configuration variable, a data format a rollback cannot read. List each break in the release note's Attention section, first. The first `1.0.0` is a major too: it promises that later 1.x releases keep what it does. A major version gets its own release branch (`release/<major>.x`), cut by the conductor from `main`.
    - **minor** for new behavior that breaks nothing;
    - **patch** for fixes only.
@@ -87,7 +89,7 @@ make the repository public. Give exact commands.
 
 The first line must be `# <Title> vX.Y.Z`. The conductor reads the version from it and uses the first line as the GitHub Release title. Write the rest for a GitHub Release page: issue and PR numbers as `#<n>` link themselves.
 
-State environment facts as of this run, and name the later check that settles each one (for example: "QA: settled by the release candidate's smoke test, which the conductor shows at checkpoint 4"). If prod has never run this product, say so as the first item: there is no rollback target, so a failed prod smoke test leaves the release serving until a fix-forward. Every human direction in your prompt's Carried forward lines is checked against what was built, and any departure is an Attention item.
+State environment facts as of this run, and name the later check that settles each one (for example: "QA: settled by the release candidate's smoke test, which the conductor shows at checkpoint 4"). If prod has never run this product, say so as the first item: there is no rollback target, so a failed prod smoke test leaves the release serving until a fix-forward. Every human direction in your prompt's Carried forward lines is checked against what was built, and any departure is an Attention item. Every command or mechanism the note describes was run in this run with its output in evidence, or is written as `(not run: <why>; described from <file>)`.
 
 Build the Attention section from the whole of `.factory/decisions.tsv`, not from memory. Then start the `cold-reader` agent on `decisions.tsv` and `RELEASE.md` and ask what a casual skim would miss. Add what it finds.
 

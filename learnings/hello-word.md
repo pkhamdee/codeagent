@@ -1,5 +1,7 @@
 # Learnings from hello-word
 
+**Applied on 2026-12-15:** proposals 1, 2, 4, 5, 6, 7. Changes: 1 keeps `.githooks/` in the gate's and risk.sh's lists, for products that already have a hook; 2 gates the review record only, the risk-graded second look is in the skill; 3 is not applied (it asks the owner a question first).
+
 Runs: 13 (this retro not counted). Gate failures: 0 recorded as failed runs; 2 build gates were refused once on a mixed check commit and passed after the branch was rewritten in the same run (#8, #14). Verify cycles: 2 (NOT VERIFIED, then VERIFIED). Tickets: 5 done (2 sliced, 1 filed by a builder, 2 from verify), 0 given up. Checkpoint revisions: 0, but no human read a checkpoint: 1 to 4 were merged by `approve.sh` under delegation (ledger `delegated.1`, `.2`, `.3`, `.56`). Failed promotions: 0 (4 Deployments: dev twice, qa, prod).
 Scores: brief-fidelity faithful (pass), spec-decides small-gaps (pass), review-rigor unproven-deferral (fail), release-claims unsupported (fail). Below passing on earlier products too: review-rigor (0/2), release-claims (0/2).
 Tokens: 1.35M. Time in runs: 1.8 h. Lead time: 3.1 h. Costliest: verify:1 (176k), then build:5 (158k) and deploy (156k). Build used 520k, 38% of all tokens.

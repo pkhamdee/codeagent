@@ -273,6 +273,12 @@ echo '# a comment' >> "$C/.factory/check.sh"; commit "$C" "comment
 
 Check-change: the old comment was misleading about what it runs"
 has "a weakening is not laundered by a later explained commit" "$(gate7)" "$WEAK"
+fresh; echo '# x' >> "$C/.factory/check.sh"; echo z >> "$C/app.py"; commit "$C" "mixed"
+has "the check rule can be asked alone, before the review" "$(bash "$F/gate.sh" checks "$C" issue/7-t 7 2>&1)" "$WEAK"
+fresh; has "and passes a clean branch without recording a gate pass" "$(bash "$F/gate.sh" checks "$C" issue/7-t 7 2>&1; ls "$C/.factory/out" | grep -c '^gated' || true)" "PASS checks"
+fresh; mkdir -p "$C/.factory/verify"; echo '# x' >> "$C/.factory/check.sh"; echo 'echo proof' > "$C/.factory/verify/x.sh"; commit "$C" "check and its proof
+
+Check-change: the check called a tool that no longer exists"; has "a check commit may carry its proof in the verify harness" "$(gate7)" "PASS build"
 # the review record counts its rounds, and parks nothing on the builder's word
 rec() { printf "$1" "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7.md"; commit "$C" "record $RANDOM"; riskrec high; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
 fresh; has "a record past the round cap is refused" "$(rec 'Verdict: APPROVED\nRound: 4\nReviewed: %s\n')" "past the cap of 3 fix rounds"
@@ -283,9 +289,12 @@ fresh; has "RULED needs its rulings listed" "$(rec 'Verdict: RULED\nRound: 3\nRe
 fresh; has "a ruling must say where the finding went" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood, harmless behind Traefik\n')" "must end '-> #<issue>'"
 fresh; has "to an issue that exists" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood -> #99\n')" "cites #99, which is not an issue"
 fresh; has "or a fact the conductor carries" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: stop signal -> carry.deploy.sigterm\n')" "cites carry.deploy.sigterm, which the ledger does not hold"
-fresh; has "a ruling to an issue passes" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood -> #7\n')" "PASS build"
+fresh; has "a ruling with no run behind it is refused" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood -> #7\n')" "cites no file under .factory/evidence/"
+fresh; has "nor with a proof that does not exist" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood -> #7\nProof: .factory/evidence/issue-7/none.txt\n')" "cites no file under .factory/evidence/"
+proof() { mkdir -p "$C/.factory/evidence/issue-7"; echo "curl -H ...: 200 after 31 s" > "$C/.factory/evidence/issue-7/flood.txt"; commit "$C" "proof"; }
+fresh; proof; has "a ruling to an issue, with its case run, passes" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: slow header flood -> #7\nProof: .factory/evidence/issue-7/flood.txt.\n')" "PASS build"
 ledger "$C" set carry.deploy.sigterm "handle SIGTERM"
-fresh; has "and to a carried fact" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: stop signal -> carry.deploy.sigterm\n')" "PASS build"
+fresh; proof; has "and to a carried fact" "$(rec 'Verdict: RULED\nRound: 3\nReviewed: %s\nRuled: stop signal -> carry.deploy.sigterm\nProof: `.factory/evidence/issue-7/flood.txt`\n')" "PASS build"
 fresh; has "a proof in a temp file is refused" "$(rec 'Verdict: APPROVED\nRound: 1\nReviewed: %s\nrepro: python3 /tmp/adversary-7/flood.py\n')" "cites temp files"
 fresh; printf 'Risk: high\nVerdict: APPROVED\nRound: 0\nReviewed: %s\nTried: app.py\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/issue-7-risk.md"; commit "$C" "risk"
 echo '# x' >> "$C/.factory/check.sh"; commit "$C" "fix the check
@@ -362,6 +371,7 @@ has "nothing is sent home" "$log" "--metrics=off"
 has "the pipeline's records are not scanned" "$log" "--exclude .factory/evidence"
 hasnt "but the scripts an agent wrote under .factory are" "$log" "--exclude .factory "
 has "the image is the pinned one" "$log" "$(cfg sast_image x)"
+has "the scan carries the secrets rules, so no product builds its own" "$log" "--config p/default --config p/secrets --config /out/factory-secrets.yml"
 hasnt "the product's .semgrepignore does not count" "$log" "SEMGREPIGNORE PRESENT"
 bash "$SA" "$C" all >/dev/null; hasnt "all mode scans the whole tree" "$(tail -1 "$FAKE/docker.log")" "--baseline-commit"
 finding ERROR detect-child-process src/app.py 2
@@ -472,6 +482,8 @@ exit 0
 K
 chmod +x "$FAKE/kbin/kubectl"
 deploygate() { IMAGE="$1" PATH="$FAKE/kbin:$PATH" bash "$F/gate.sh" deploy "$C" issue/1-a 2>&1; }
+has "the deploy stage needs a review of its own" "$(deploygate '      - image: web')" "reviews/deploy.md does not exist"
+mkdir -p "$C/.factory/reviews"; printf 'Verdict: APPROVED\nRound: 0\nReviewed: %s\n' "$(git -C "$C" rev-parse HEAD)" > "$C/.factory/reviews/deploy.md"; commit "$C" "deploy review"
 has "the deploy gate accepts the image line" "$(deploygate '      - name: w
         image: web')" "PASS deploy"
 has "also as the container's first key" "$(deploygate '      - image: web')" "PASS deploy"
