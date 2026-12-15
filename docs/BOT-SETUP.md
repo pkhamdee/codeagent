@@ -29,9 +29,9 @@ With a bot account, a checkpoint becomes an approval GitHub enforces:
 5. **Check, then bring existing repos under it:**
 
    ```bash
-   .claude/skills/platform/scripts/bot.sh status
-   .claude/skills/platform/scripts/bot.sh adopt-fleet
-   .claude/skills/platform/scripts/bot.sh adopt <you>/<product>     # once per existing product
+   skills/platform/scripts/bot.sh status
+   skills/platform/scripts/bot.sh adopt-fleet
+   skills/platform/scripts/bot.sh adopt <you>/<product>     # once per existing product
    ```
 
    New products are set up this way by `provision.sh` from then on.

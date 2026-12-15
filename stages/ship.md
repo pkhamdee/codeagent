@@ -1,0 +1,2 @@
+Invoke the `ship-release` skill and follow it to the end.
+The conductor then checks this gate: RELEASE.md names a new version and has Attention, which names every high-risk ticket since the last release every security scan finding in the whole repo (`sast.sh all`), every ruling against a required control, every verify finding ruled instead of ticketed (as `row <r>`); no carried fact parks work without an issue number; CHANGELOG entry; check.sh green

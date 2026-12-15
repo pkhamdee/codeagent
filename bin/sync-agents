@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""bin/sync-agents [--check]     write .claude/agents/ from workers/
+
+A worker (workers/<name>/worker.md) is the factory's definition of an agent, in the Open Factory
+Spec's format. Claude Code loads subagents only from .claude/agents/<name>.md, with its own
+frontmatter (name, description, tools), so this script writes those files from the workers. Edit
+workers/<name>/worker.md, run this, and commit both. The foreman is the main session (the `factory`
+skill), not a subagent, so it gets no file.
+
+--check changes nothing and exits 1 when .claude/agents/ is not what the workers give. The tests run it.
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "skills" / "factory" / "scripts"))
+import yamlite  # noqa: E402
+
+OUT = ROOT / ".claude" / "agents"
+
+
+def agents():
+    want = {}
+    for w in sorted((ROOT / "workers").glob("*/worker.md")):
+        name = w.parent.name
+        try:
+            meta, body = yamlite.frontmatter(w.read_text())
+        except ValueError as e:
+            sys.exit(f"workers/{name}/worker.md: {e}")
+        if meta.get("workerRole") == "foreman":
+            continue
+        desc, tools = meta.get("description"), (meta.get("x-claude-code") or {}).get("tools")
+        if not desc or not tools or "\n" in desc:
+            sys.exit(f"workers/{name}/worker.md: needs a one-line description and x-claude-code.tools")
+        want[f"{name}.md"] = f"---\nname: {name}\ndescription: {desc}\ntools: {tools}\n---\n{body}"
+    return want
+
+
+want = agents()
+have = {p.name: p.read_text() for p in OUT.glob("*.md")} if OUT.is_dir() else {}
+if "--check" in sys.argv[1:]:
+    bad = [f".claude/agents/{n} differs from workers/{n[:-3]}/worker.md" for n in want if have.get(n) != want[n]]
+    bad += [f".claude/agents/{n} has no workers/{n[:-3]}/worker.md" for n in have if n not in want]
+    for b in bad:
+        print(b)
+    if bad:
+        sys.exit("Run bin/sync-agents and commit the result.")
+    sys.exit(0)
+OUT.mkdir(parents=True, exist_ok=True)
+for n in have:
+    if n not in want:
+        (OUT / n).unlink()
+        print(f"removed .claude/agents/{n}")
+for n, text in want.items():
+    if have.get(n) != text:
+        (OUT / n).write_text(text)
+        print(f"wrote .claude/agents/{n}")

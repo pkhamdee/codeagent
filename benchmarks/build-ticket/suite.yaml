@@ -1,0 +1,11 @@
+# Does the factory still build a ticket well? Run it with `python3 benchmarks/run.py 3` after changing
+# build-ticket, tdd-loop, review-change, a worker, the guard, or the model. It starts Claude and costs money.
+name: Build a ticket
+description: A real stage-runner builds one small fixed ticket on a throwaway product, against a fake GitHub. A trial passes when the build gate passes and so do tests the worker never saw.
+stage: build
+tasks:
+  - envlist
+  - tally
+x-codeagent:
+  runner: benchmarks/run.py
+  results: results.tsv

@@ -1,0 +1,255 @@
+# The factory, declared in the Open Factory Spec's format (vendor/open-factory-spec/SPEC.md).
+# This file says who works (workers/), in what order (the blueprint below), and where the human
+# decides (the gates). Each stage's prompt is stages/<stage>.md. The conductor (workers/foreman,
+# the `factory` skill) follows it; tests/contract_test.py checks that gate.sh, the skills, the
+# workers and the guard agree with it. Machine settings and brakes stay in factory.toml.
+schemaVersion: "0.2.0"
+name: codeagent
+description: Carries one idea from a sentence to production, in the product's own GitHub repository, with a human approving at four checkpoints.
+
+codeForges:
+  - github
+
+# The factory itself. Each product is its own repository, created or cloned per idea by
+# provision.sh under work_dir (factory.toml), so products are not listed here.
+repositories:
+  - owner: pkhamdee
+    name: codeagent
+
+# The guard: Claude Code runs .claude/hooks/guard.py before every tool call (.claude/settings.json).
+# It confines every worker but the foreman to its product clone and its own GitHub issues.
+hooks:
+  - format: claude-code
+    repository:
+      owner: pkhamdee
+      name: codeagent
+    path: .claude
+    strict: true
+
+# Workers run in Claude Code on this machine, on the model of the session that starts them.
+workerDefaults:
+  harness:
+    type: claude-code
+    model: ""
+
+x-codeagent:
+  settings: factory.toml
+  agents: .claude/agents is written from workers/ by bin/sync-agents
+  skills: .claude/skills is a link to skills/
+
+# x-codeagent on a stage: `branch` is the branch the stage works on, `gate` the case in
+# skills/factory/scripts/gate.sh that must pass before its branch lands, `title` the pull request
+# title. A stage with a human gate lands as a checkpoint pull request the factory never merges.
+blueprint:
+  worker: foreman
+  start:
+    to:
+      - stage: research
+        when: Feature mode. The idea targets a repository that already has code.
+      - stage: frame
+        when: New mode. The repository was created for this idea.
+  stages:
+    research:
+      worker: stage-runner
+      description: Map the existing code before the idea changes it.
+      prompt:
+        file: stages/research.md
+      outputs: .factory/research.md, committed on the frame branch.
+      x-codeagent:
+        branch: factory/frame
+      to: frame
+
+    frame:
+      worker: stage-runner
+      description: Turn the idea into a brief with a falsifiable definition of done.
+      prompt:
+        file: stages/frame.md
+      outputs: .factory/brief.md with Done predicates and a Rigor level.
+      x-codeagent:
+        branch: factory/frame
+        gate: frame
+        title: "⏸ Checkpoint 1: brief"
+      gates:
+        brief:
+          prompt: "Checkpoint 1 of 4. Review the brief in the pull request: the Why, the First release list, every Done predicate, and each assumption marked for human eyes."
+          outputs: "'merged' to approve, '/revise <notes>' to run the stage again with the notes, or 'closed' to stop."
+      to:
+        - stage: spec
+          when: The brief gate answered 'merged'.
+        - stage: frame
+          when: The brief gate answered '/revise'. Run again on the same branch with the notes, word for word.
+        - stage: end
+          when: The brief gate answered 'closed'. The line stops.
+
+    spec:
+      worker: stage-runner
+      description: Turn the brief into a spec, a glossary, and the decisions a builder cannot make alone.
+      prompt:
+        file: stages/spec.md
+      outputs: .factory/spec.md, .factory/spec-review.md from a cold reader, and GLOSSARY.md.
+      x-codeagent:
+        branch: factory/spec
+        gate: spec
+        title: "⏸ Checkpoint 2: spec"
+      gates:
+        spec:
+          prompt: "Checkpoint 2 of 4. Review the spec in the pull request: the decisions a human would argue with, the UX, the open rulings, and every cold-reader item the run declined."
+          outputs: "'merged' to approve, '/revise <notes>' to run the stage again with the notes, or 'closed' to stop."
+      to:
+        - stage: security
+          when: The spec gate answered 'merged'.
+        - stage: spec
+          when: The spec gate answered '/revise'.
+        - stage: end
+          when: The spec gate answered 'closed'.
+
+    security:
+      worker: security-architect
+      description: Threat-model the approved spec before any code is written.
+      prompt:
+        file: stages/security.md
+      outputs: .factory/security-review.md with a Verdict of CLEAR or CRITICAL and the required controls.
+      x-codeagent:
+        branch: factory/security
+        gate: security
+        title: "⏸ Checkpoint 3: security review"
+      gates:
+        security_review:
+          prompt: "Checkpoint 3 of 4. Review the threat model: each Critical finding, the required controls, and the advisories, which are not built unless asked for. Merging also approves the deploys to dev and QA."
+          outputs: "'merged' to approve (after '/accept-risk <reason>' for a CRITICAL verdict, or '/build <ids>' to build advisories too), '/revise <notes>' to change the spec, or 'closed' to stop."
+      to:
+        - stage: tickets
+          when: The security_review gate answered 'merged'.
+        - stage: spec
+          when: The security_review gate answered '/revise'. The spec changes, then a fresh security review.
+        - stage: end
+          when: The security_review gate answered 'closed'.
+
+    tickets:
+      worker: stage-runner
+      description: Slice the spec into tracer-bullet tickets, as GitHub issues with blocked-by edges.
+      prompt:
+        file: stages/tickets.md
+      outputs: One factory:spec issue and its factory:ticket sub-issues, listed in .factory/out/tickets.txt.
+      x-codeagent:
+        branch: factory/tickets
+        gate: tickets
+        title: "tickets: <N> issues under #<spec>"
+      to: build
+
+    build:
+      worker: stage-runner
+      description: Build one ticket test-first and get it reviewed. One run per ticket; unblocked tickets build at once, each in its own worktree.
+      prompt:
+        file: stages/build.md
+      inputs: One open ticket whose blockers are all closed, and the facts carried to it.
+      outputs: The ticket's commits on its branch and a review record, landed by a pull request that closes the issue.
+      x-codeagent:
+        branch: issue/<n>-<slug>
+        gate: build
+        title: "the issue title; body starts `Closes #<n>`"
+      to:
+        - stage: build
+          when: Open tickets remain that are not given up on.
+        - stage: deploy
+          when: No open ticket is left and the product has not been made deployable yet.
+        - stage: dev
+          when: No open ticket is left and the product is already deployable (a send-back from verify, QA or production).
+        - stage: end
+          when: Every remaining ticket is blocked by one that was given up on. The line stops for the human.
+
+    deploy:
+      worker: stage-runner
+      description: Make the built product deployable to the platform.
+      prompt:
+        file: stages/deploy.md
+      outputs: Dockerfile, Kustomize base and overlays, a smoke test, and a runbook with rollback.
+      x-codeagent:
+        branch: factory/deploy
+        gate: deploy
+        title: "deploy: image, manifests, smoke test"
+      to: dev
+
+    dev:
+      worker: foreman
+      description: Put main on dev. A conductor step, run by scripts.
+      prompt:
+        file: stages/dev.md
+      outputs: LIVE dev, or FAILED dev with the reason.
+      to:
+        - stage: verify
+          when: promote.sh printed LIVE dev.
+        - stage: deploy
+          when: promote.sh printed FAILED dev. Run the deploy stage again with that output as the gate failure.
+
+    verify:
+      worker: stage-runner
+      description: Prove the product on dev against the brief's done predicates, then let adversaries try to break it.
+      prompt:
+        file: stages/verify.md
+      outputs: A verify report with a Verdict, a walkthrough with evidence per done predicate, and a ticket for every proven failure.
+      x-codeagent:
+        branch: factory/verify-<cycle>
+        gate: verify
+        title: "verify: <verdict> (cycle <c>)"
+      to:
+        - stage: ship
+          when: The gate printed VERDICT VERIFIED.
+        - stage: build
+          when: The run filed tickets, and fewer than max_verify_cycles send-backs have happened.
+        - stage: end
+          when: max_verify_cycles is reached. The line stops for the human.
+
+    ship:
+      worker: stage-runner
+      description: Turn the verified product into a release with docs, a changelog, a version, and a release note.
+      prompt:
+        file: stages/ship.md
+      outputs: .factory/RELEASE.md with a new version and an Attention section, and a CHANGELOG entry.
+      x-codeagent:
+        branch: factory/ship
+        gate: ship
+        title: "ship: v<X.Y.Z>"
+      to: qa
+
+    qa:
+      worker: foreman
+      description: Cut a release candidate and promote it to QA. A conductor step, run by scripts.
+      prompt:
+        file: stages/qa.md
+      outputs: LIVE qa with the candidate tag, or FAILED qa after triage.
+      to:
+        - stage: production
+          when: promote.sh printed LIVE qa.
+        - stage: build
+          when: QA failed and triage found the product at fault. The failure becomes a ticket.
+        - stage: deploy
+          when: QA failed and triage found the deployment at fault.
+        - stage: end
+          when: QA failed and triage found the environment at fault. The line stops for the human.
+
+    production:
+      worker: foreman
+      description: Open the production pull request in the fleet repo, and release once the human merges it.
+      prompt:
+        file: stages/production.md
+      outputs: LIVE prod with the final tag and GitHub Release, or the rollback result.
+      gates:
+        production:
+          prompt: "Checkpoint 4 of 4. Review the production pull request in the fleet repo: the release note's Attention section, what QA settled, the walkthrough, and what prod runs now. Merging deploys at once."
+          outputs: "'merged' to release, '/reject <notes>' then close to send it back, or 'closed' to stop with QA keeping the candidate."
+      to:
+        - stage: retro
+          when: The production gate answered 'merged' and promote.sh printed LIVE prod.
+        - stage: build
+          when: The production gate answered '/reject'. The notes become a ticket.
+        - stage: end
+          when: The production gate answered 'closed', or prod failed its smoke test. Tell the human at once.
+
+    retro:
+      worker: stage-runner
+      description: Mine the finished run for lessons, as proposals for the human, and grade it against scorers/.
+      prompt:
+        file: stages/retro.md
+      outputs: learnings/<slug>.md and rows in learnings/scores.tsv.
+      to: end

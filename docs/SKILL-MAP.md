@@ -11,7 +11,7 @@ What this factory took from each source, how it was bent, and what was left on t
 | **mattpocock/skills** (Matt Pocock) | The shape of the work. Specs as user stories plus decisions, tracer-bullet tickets with blocking edges and a frontier, GitHub issues with native dependencies, seams for tests, a glossary, and the software-factory vocabulary (brakes before accelerators). | Interview-driven: grilling and ticket quizzes assume the human is present for every question. |
 | **software-factory-agent** (pkhamdee) | The run as a chain of single-job agents conducted by a skill, with the handoffs written in that skill. A security architect before any code. A DevOps engineer that makes the result deployable: environment manifest, build once and promote, health checks, rollback. Four human checkpoints. | Builders split by layer (backend, frontend), every agent's full output pasted to the next, gates in prose, and the human opens the PR. |
 
-The Open Factory Spec (warpdotdev/open-factory-spec v0.1, a format for declaring agent factories) is not a skill collection either. Three of its ideas are here: one declared stage table that the rest must agree with (`tests/contract_test.py` checks `gate.sh`, the skills, the seats and this map against the conductor's table), strict settings (`check_config` in `factory/scripts/lib.sh` refuses an unknown key; a machine's own keys start with `x-`), and scorers. Its natural-language transitions were left out: here the next stage is decided by code.
+The Open Factory Spec (warpdotdev/open-factory-spec v0.2.0, a format for declaring agent factories; pinned in `vendor/open-factory-spec/`) is not a skill collection either. It gives this repository its layout: `factory.yaml` with the blueprint (the stages, their workers, their transitions, and the four checkpoints as human gates), `stages/<stage>.md`, `workers/<name>/worker.md`, `skills/`, `scorers/<slug>/scorer.md`, and `benchmarks/<suite>/`. `tests/contract_test.py` checks `gate.sh`, the skills, the workers, the guard and this map against `factory.yaml`, and `tests/spec_test.py` validates the files against the spec's schemas. What the spec has no place for sits under `x-` keys or beside it: a stage's branch, gate and pull request title (`x-codeagent` on the stage), the tools a worker may use (`x-claude-code`), and the machine settings and brakes (`factory.toml`, where `check_config` in `factory/scripts/lib.sh` refuses an unknown key). Claude Code loads skills and subagents only from `.claude/`, so `.claude/skills` is a link to `skills/` and `bin/sync-agents` writes `.claude/agents/` from `workers/`. Three things differ from the spec: the next stage is decided by code (a gate script, a checkpoint's answer), with the blueprint's transitions describing it; there are no runners, since workers run in Claude Code on this machine; and a benchmark task starts from a seed folder, not a pinned commit of a repository.
 
 GitHub's "How do you build securely when AI is writing more of the code?" (December 2026) is the source of the static scan. It runs security checks in layers: a review of your own change, a scanner plus AI review on every pull request, a scan of code nobody touched lately, and a deeper look before a release. The factory had the AI layers already: two planted holes (an injection and a missing ownership check) were caught as Critical by the existing reviewer, so its rules were left alone. It had no scanner. `factory/scripts/sast.sh` runs Semgrep CE (CodeQL needs a paid licence on private repositories) on what a branch adds, in the build gate, and on the whole repository before feature-mode research and in the ship gate. The product cannot quiet it: its `.semgrepignore` and `nosemgrep` comments are ignored.
 
@@ -56,7 +56,7 @@ software-factory-agent's conductor is prose: "wait for all checks passing". Ours
 | `deploy-pipeline` | software-factory-agent `devops-engineer`, `devops-pipeline`; eshop-infra | Targets the local platform: Kustomize overlays per environment, images built on the cluster's engine, a smoke test, a runbook with rollback. Never applies anything itself. Its manifests are held to the product's own namespaces and a pod baseline (`factory/scripts/manifests.sh`), because Flux applies them with the cluster's rights. |
 | `ship-release` | superpowers `finishing-a-development-branch`; pstack `show-me-your-work`, `technical-writing`; eshop-infra's tag-based release workflow | Prepares the release on a branch. The conductor cuts a candidate for QA, shows the Attention section at checkpoint 4, then releases and promotes to prod. |
 | `platform` | eshop-infra (Flux, promotion PRs, Deployments) | Reference and scripts for the local Rancher Desktop production: bootstrap, onboard, promote with automatic prod rollback. |
-| `retro` | pstack `reflect`, `correct`; mattpocock `retro`; Open Factory Spec scorers | Writes proposals to `learnings/`. Never edits a skill. Has each `scorers/<slug>.md` rubric judged by a `scorer` seat and keeps the grades in `learnings/scores.tsv` (`scripts/score.py`), so lessons rest on numbers that compare across products. |
+| `retro` | pstack `reflect`, `correct`; mattpocock `retro`; Open Factory Spec scorers | Writes proposals to `learnings/`. Never edits a skill. Has each `scorers/<slug>/scorer.md` rubric judged by a `scorer` seat and keeps the grades in `learnings/scores.tsv` (`scripts/score.py`), so lessons rest on numbers that compare across products. |
 
 ### Discipline skills
 
@@ -73,12 +73,15 @@ software-factory-agent's conductor is prose: "wait for all checks passing". Ours
 | `prototype` | mattpocock `prototype`; superpowers spike rule | Lives under `.factory/prototypes/`. |
 | `domain-model` | mattpocock `domain-modeling` | Questions to the human removed. |
 | `writing` | pstack `technical-writing`, `unslop` | Condensed, with the originals as references. |
-| `forge-skill` | superpowers `writing-skills`; mattpocock `writing-for-agents`; pstack `correct` | Adds the adopt-from-vendor steps, a safety review before adoption (`scripts/scan.py`), and the wiring contract with the conductor (`gate.sh` and its stage table). |
+| `forge-skill` | superpowers `writing-skills`; mattpocock `writing-for-agents`; pstack `correct` | Adds the adopt-from-vendor steps, a safety review before adoption (`scripts/scan.py`), and the wiring contract with the conductor (`gate.sh`, and the stage in `factory.yaml` with its `stages/<stage>.md`). |
 
-### Seats
+### Workers
 
-| Agent | Source |
+Each is `workers/<name>/worker.md`. The foreman is the main session; the others are subagents, and the ones a stage-runner may start are called seats.
+
+| Worker | Source |
 | --- | --- |
+| `foreman` | software-factory-agent's conductor skill; the Open Factory Spec's foreman. Its procedure is the `factory` skill. |
 | `stage-runner` | software-factory-agent's one-job agents, as one generic runner that loads the stage's skill |
 | `security-architect` | software-factory-agent `security-architect` |
 | `reviewer` | superpowers task reviewer |

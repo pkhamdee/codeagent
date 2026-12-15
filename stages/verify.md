@@ -1,0 +1,2 @@
+Invoke the `verify-product` skill and follow it to the end.
+The conductor then checks this gate: fresh report with a `Verdict:`; each finding under Interrogation has `Ticket: #n` or `Ruled: row <r>` (a ruling in decisions.tsv); no proof cites a temp path; VERIFIED needs no open tickets, and a fresh `.factory/evidence/verify/walkthrough.md` with a section per done predicate and its committed recording (or `Recording: none (<why>)`)

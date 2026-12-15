@@ -17,13 +17,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Syntax
-        run: for f in .claude/skills/*/scripts/*.sh tests/run.sh; do bash -n "$f"; done
+        run: for f in skills/*/scripts/*.sh tests/run.sh; do bash -n "$f"; done
       - name: ShellCheck (errors)
         run: |
           command -v shellcheck >/dev/null || brew install shellcheck >/dev/null
-          shellcheck -S error .claude/skills/*/scripts/*.sh tests/run.sh
+          shellcheck -S error skills/*/scripts/*.sh tests/run.sh
       - name: No hidden characters in what agents read
-        run: python3 .claude/skills/forge-skill/scripts/scan.py .claude CLAUDE.md > scan.txt || { grep '^HIDDEN' scan.txt; exit 1; }
+        run: python3 skills/forge-skill/scripts/scan.py skills workers stages scorers .claude CLAUDE.md factory.yaml > scan.txt || { grep '^HIDDEN' scan.txt; exit 1; }
+      - name: The layout is a valid Open Factory Spec tree
+        # Against the schemas pinned in vendor/open-factory-spec. The only step that installs anything.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/spec"
+          "$RUNNER_TEMP/spec/bin/pip" install -q PyYAML==6.0.3 jsonschema==4.19.2
+          SPEC_TEST_REQUIRED=1 "$RUNNER_TEMP/spec/bin/python" tests/spec_test.py
       - name: Guard
         run: python3 tests/guard_test.py
       - name: Scripts

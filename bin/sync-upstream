@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fill vendor/ from the upstream commits pinned in vendor/VERSIONS.md. vendor/ is a reference
-# shelf: nothing in .claude/skills changes.
+# shelf: nothing in skills changes.
 #
 # sync-upstream                   restore vendor/ to the pinned commits
 # sync-upstream check             what moved upstream, with a link to read each diff; changes nothing
@@ -8,7 +8,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 versions="$root/vendor/VERSIONS.md"
-sources="pstack superpowers mattpocock software-factory-agent"
+sources="pstack superpowers mattpocock software-factory-agent open-factory-spec"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 ex=(--exclude='*.jpg' --exclude='*.png' --exclude='*.gif' --exclude='*.mp4' --exclude='*.webp' --exclude='.git' --exclude='node_modules')
@@ -20,6 +20,7 @@ repo_of() {
     superpowers) echo obra/superpowers ;;
     mattpocock) echo mattpocock/skills ;;
     software-factory-agent) echo pkhamdee/software-factory-agent ;;
+    open-factory-spec) echo warpdotdev/open-factory-spec ;;
     *) die "unknown source '$1' (one of: $sources)" ;;
   esac
 }
@@ -62,6 +63,10 @@ done
 sfa="$tmp/software-factory-agent"
 rsync -a --delete "${ex[@]}" --exclude logs "$sfa/.claude/agents" "$sfa/.claude/skills" "$sfa/.claude/hooks" "$root/vendor/software-factory-agent/"
 cp "$sfa/LICENSE" "$sfa/README.md" "$sfa/CLAUDE.md" "$root/vendor/software-factory-agent/"
+ofs="$tmp/open-factory-spec"
+mkdir -p "$root/vendor/open-factory-spec"
+rsync -a --delete "${ex[@]}" "$ofs/schemas" "$ofs/docs" "$root/vendor/open-factory-spec/"
+cp "$ofs/LICENSE" "$ofs/README.md" "$ofs/SPEC.md" "$root/vendor/open-factory-spec/"
 
 if [ -n "$moved" ]; then
   sed -e "s/$(pin_of "$moved")/$newsha/" -e "s/^Synced .*/Synced $(date -u +%Y-%m-%d)./" "$versions" > "$tmp/versions"

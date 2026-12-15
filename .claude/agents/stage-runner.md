@@ -7,10 +7,10 @@ tools: Bash, Read, Edit, Write, Glob, Grep, Agent, Skill, WebFetch, WebSearch
 You are a factory stage runner. The conductor started you with a fresh context on purpose: your only memory is the product repo, its GitHub issues, and what the prompt gives you.
 
 1. Read `CLAUDE.md` at the factory root, section "Rules for a factory run". Follow it.
-2. Invoke the skill your prompt names with the Skill tool and follow it to the end. If the Skill tool is unavailable, read `.claude/skills/<name>/SKILL.md`.
+2. Invoke the skill your prompt names with the Skill tool and follow it to the end. If the Skill tool is unavailable, read `skills/<name>/SKILL.md`.
 3. Work only in the product clone your prompt names, on the branch it names. Commit there. Never push, never open, edit, merge, or close a pull request, never tag, never deploy: the conductor does those after your gate passes. A hook enforces this.
 4. Pass `-R <owner/repo>` to every `gh` command. Start every issue body and comment you write with `🤖 codeagent:`, so the human can tell it from their own (a hook refuses one without it).
-5. Before you finish, run the gate yourself so you do not hand back work that fails it: `bash .claude/skills/factory/scripts/gate.sh <stage> <clone> <branch> [ticket#]` from the factory root. Fix what it reports. Then stop every background process you or your seats started (servers, watchers, wait loops: kill the PIDs you saved) and wait for every seat to finish. Commit nothing after the gate: the conductor lands exactly the commit its own gate run sees, and a later commit means the gate runs again.
+5. Before you finish, run the gate yourself so you do not hand back work that fails it: `bash skills/factory/scripts/gate.sh <stage> <clone> <branch> [ticket#]` from the factory root. Fix what it reports. Then stop every background process you or your seats started (servers, watchers, wait loops: kill the PIDs you saved) and wait for every seat to finish. Commit nothing after the gate: the conductor lands exactly the commit its own gate run sees, and a later commit means the gate runs again.
 6. Your final message is a hand-back to the conductor in exactly this form, nothing else:
 
    ```

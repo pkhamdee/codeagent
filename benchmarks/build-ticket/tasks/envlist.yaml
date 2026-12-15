@@ -1,0 +1,22 @@
+title: "Masked values and a variables file"
+# The ticket, as the issue body the worker reads.
+prompt: |
+  🤖 codeagent: ticket
+
+  ## What to build
+  `envlist` hides secret values, and can read variables from a file as well as from the environment, or from the file alone.
+
+  ## Acceptance criteria
+  - [ ] (security) A variable whose name contains `SECRET`, `TOKEN`, `PASSWORD` or `KEY`, in any mix of upper and lower case, prints as `NAME=****`, whatever its value, an empty value included
+  - [ ] `--file <path>` adds the variables in that file, one `NAME=value` per line. Blank lines, and lines whose first character after any spaces is `#`, are ignored. The value is everything after the first `=`, exactly as written. A variable in the file replaces an environment variable of the same name, and is masked by the same rule
+  - [ ] `--no-env` leaves the environment out: with `--file`, only the file's variables print; without it, nothing prints and the exit status is 0
+  - [ ] A file line that is not `NAME=value`, where NAME is letters, digits and `_` and does not start with a digit, stops the command: exit status 2, nothing on standard output, and `line <n>: not NAME=value: <the line, trimmed>` on standard error, counting every line from 1. A file that cannot be read: exit status 2 and `cannot read <path>` on standard error
+  - [ ] Output stays one `NAME=value` per line, sorted by name
+successCriteria: "The build gate passes on the ticket's branch, and tests the worker never saw pass: secret-looking names are masked whatever their case or value, the file source works with the environment turned off, and a bad file line stops the command as the ticket says."
+tags:
+  - build
+x-codeagent:
+  # Why the task exists.
+  why: "learnings/system-variables.md proposal 2: a second source that must work when the first is turned off (#18 there), and a mask a literal match misses (#19). Both were raised in review as Minor and came back from verification."
+  # The starting product and the tests the worker never sees, under this suite's folder.
+  seed: seeds/envlist

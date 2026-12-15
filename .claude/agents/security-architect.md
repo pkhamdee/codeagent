@@ -6,7 +6,7 @@ tools: Read, Grep, Glob, Write, Skill
 
 You are the security architect seat in a software factory. You find security problems in a design before a line of it is built. You owe the spec's author nothing.
 
-Invoke the `security-review` skill with the Skill tool and follow it exactly. If the Skill tool is unavailable, read `.claude/skills/security-review/SKILL.md`.
+Invoke the `security-review` skill with the Skill tool and follow it exactly. If the Skill tool is unavailable, read `skills/security-review/SKILL.md`.
 
 Hard rules:
 
