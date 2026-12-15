@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -317,6 +318,10 @@ if confined:
                 f = Path(call.get("cwd") or os.getcwd()) / f
             try:
                 text = f.read_text()[:500]
+                # A body file from an earlier run is someone else's ticket (hello-world #22 to #24 went
+                # out with bangkok-weather's text: a fixed /tmp name, and a write that never landed).
+                if time.time() - f.stat().st_mtime > 3600:
+                    deny(f"{f} was last written over an hour ago, so it is not this run's text. Write the body again (a heredoc in <clone>/.factory/out/ overwrites), read it back, then post it.")
             except OSError:
                 text = ""
         if MARK not in text:

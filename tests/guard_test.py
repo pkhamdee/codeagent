@@ -19,6 +19,7 @@ PROJ = TMP / "proj"; PROJ.mkdir()
 (PROJ / "learnings").mkdir()
 MARKED = TMP / "marked.md"; MARKED.write_text("🤖 codeagent: notes\n")
 UNMARKED = TMP / "unmarked.md"; UNMARKED.write_text("notes\n")
+STALE = TMP / "stale.md"; STALE.write_text("🤖 codeagent: another product's ticket\n"); os.utime(STALE, (0, 0))
 (PROJ / "rel-marked.md").write_text("> 🤖 codeagent · written by the factory\n")   # relative to the agent's cwd (PROJ)
 (PROJ / "rel-unmarked.md").write_text("notes\n")
 CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
@@ -31,6 +32,7 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", "gh issue comment 3 -R o/x --body '🤖 codeagent: from #2'", 0),
     ("stage-runner", "Bash", f"gh issue comment 3 -R o/x --body-file {MARKED}", 0),
     ("stage-runner", "Bash", f"gh issue comment 3 -R o/x --body-file {UNMARKED}", 2),
+    ("stage-runner", "Bash", f"gh issue create -R o/x --title t --body-file {STALE}", 2),   # an earlier run's file
     ("stage-runner", "Bash", "gh issue create -R o/x --title t --body-file rel-marked.md", 0),      # the agent's cwd, not the hook's
     ("stage-runner", "Bash", "gh issue create -R o/x --title t --body-file rel-unmarked.md", 2),
     ("stage-runner", "Bash", 'gh issue create -R o/x --title t --body "$(cat rel-marked.md)"', 0),

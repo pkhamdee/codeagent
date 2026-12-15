@@ -50,14 +50,14 @@ For each line under the spec's Review focus, add an acceptance criterion to the 
 
 ## 5. Publish the issues
 
-Create the spec issue first, then the tickets **in dependency order** (blockers first), so every blocking edge can name a real issue number. Write each body to a temp file and pass it with `--body-file`.
+Create the spec issue first, then the tickets **in dependency order** (blockers first), so every blocking edge can name a real issue number. Write each body to `<clone>/.factory/out/issue-<NN>.md` with a shell heredoc (`cat > <file> <<'EOF'`), which always overwrites, and pass it with `--body-file`. Never a fixed `/tmp` name: every product's runs share `/tmp`, the Write tool will not overwrite a file it has not read, and a stale body from another product then goes out under your title (hello-world #22 to #24 were filed with bangkok-weather's ticket text). Read the file back before you post it.
 
 ```bash
-gh issue create -R <repo> --title "Spec: <product title>" --label factory:spec --body-file /tmp/spec-issue.md
+gh issue create -R <repo> --title "Spec: <product title>" --label factory:spec --body-file <clone>/.factory/out/issue-spec.md
 # body: two lines on the product, a link to .factory/spec.md on main, and the brief's Done means list
 
 gh issue create -R <repo> --title "<Title>" --label factory:ticket --label ready-for-agent \
-  --parent <spec#> --blocked-by <n>,<n> --body-file /tmp/ticket-NN.md
+  --parent <spec#> --blocked-by <n>,<n> --body-file <clone>/.factory/out/issue-NN.md
 ```
 
 Leave `--blocked-by` out for a ticket with no blockers. The first ticket you create is the walking skeleton and has none. Each ticket body:
