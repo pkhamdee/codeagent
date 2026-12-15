@@ -62,6 +62,8 @@ Modeled on software-factory-agent's checkpoints, but you answer on GitHub, from 
 | 3 | `⏸ Checkpoint 3: security review` | the verdict, each finding, the required controls, the advisories (not built unless you ask) |
 | 4 | `⏸ Checkpoint 4: deploy <app> vX.Y.Z to production` in the **fleet** repo | the release note's Attention section, what QA settled, the QA result, the rollback target |
 
+A product that is only files (no script, no form, no data) is **Rigor Static**: it uses the factory's own web server (`skills/factory/static/`), which carries its security review with it. Checkpoints 2 and 3 are then one pull request, there is no deploy stage, and merging it also approves dev and QA.
+
 How you answer (you are the PRs' author, so GitHub's Approve and Request changes buttons are not available to you):
 
 - **Approve: merge the pull request.** At checkpoint 4 the merge is the production deploy: Flux applies it, then the factory tags the release and smoke-tests prod.

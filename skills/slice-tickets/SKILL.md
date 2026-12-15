@@ -32,7 +32,7 @@ Verification comes before features. Ticket 01 delivers the thinnest end-to-end p
 
 ## 3. Slice vertically
 
-Size the slicing by the brief's Rigor (`## Rigor`, first word). **Low**: three tickets at most, the walking skeleton, the feature, and the release polish; the gate refuses more. Medium and High: as many as the vertical slices need.
+Size the slicing by the brief's Rigor (`## Rigor`, first word). **Low**: three tickets at most, the walking skeleton, the feature, and the release polish; the gate refuses more. **Static**: one ticket, or two at most (`static_max_tickets`): the page, `check.sh`, CI, `VERIFY.md` and the README together. The server, manifests, smoke test and security controls are the factory's static base, already on `main`: give no ticket a criterion to build, test or prove them, except that everything served is under `public/`. Medium and High: as many as the vertical slices need.
 
 
 - Each ticket cuts a narrow but complete path through every layer it needs: data, logic, interface, tests. Never one layer across the product.

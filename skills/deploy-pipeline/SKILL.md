@@ -18,7 +18,7 @@ Read `README.md`, `.factory/spec.md` (Global constraints), `.factory/VERIFY.md`,
 - every external service it calls, and every piece of state it keeps (files, database, cache);
 - what "healthy" means for it.
 
-A static site has no server: serve its build with a small, pinned web server image.
+A static site has no server: start from the factory's static base (`skills/factory/static`: `Dockerfile`, `deploy/nginx.conf`, the manifests, `deploy/smoke.sh`), replace `__SLUG__`, and change only what the product needs, such as a build step or `script-src 'self'`. (At Rigor Static this stage does not run: the conductor installs the base unchanged.) Where the repository already holds the base from an earlier Static run and the brief is now Low or higher, those files are the product's to edit: drop their "do not edit" header.
 
 ## 2. The image
 

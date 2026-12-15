@@ -100,7 +100,7 @@ record() {
   grep -qE '^Verdict:[[:space:]]*(APPROVED|RULED)[[:space:]]*$' "$rv" \
     || fail "$name needs a line 'Verdict: APPROVED', or 'Verdict: RULED' when rulings closed the open findings after the last round"
   # The round cap is counted in the record, so a fifth round cannot pass as a third.
-  cap=$(cfg max_fix_rounds 3); [ "$(rigor "$clone")" = low ] && cap=$(cfg low_rigor_fix_rounds 2)
+  cap=$(cfg max_fix_rounds 3); case "$(rigor "$clone")" in static|low) cap=$(cfg low_rigor_fix_rounds 2) ;; esac
   round=$(sed -nE 's/^Round:[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$rv" | head -1)
   [ -n "$round" ] || fail "$name needs a line 'Round: <n>': the fix rounds it took, 0 when the first review approved"
   [ "$round" -le "$cap" ] || fail "$name says Round: $round, past the cap of $cap fix rounds. Stop fixing: rule on each open finding (Verdict: RULED)"
@@ -177,14 +177,37 @@ open_spec() {
 # the sha that lands. Read-only: it records no pass.
 if [ "$stage" = checks ]; then mkdir -p "$fd/out"; checks_intact; rm -f "$failed"; echo "PASS checks"; exit 0; fi
 
+# static_base [--page]: at Rigor Static no stage reviews the server, the manifests or the security
+# review again, because they are the factory's own copy. So every gate checks that they still are.
+static_base() {
+  [ "$(rigor "$clone")" = static ] || return 0
+  local s; s=$(bash "$(dirname "$0")/static.sh" "$clone" check "$@" 2>&1) || fail "the brief's Rigor is Static, and: $(echo "$s" | head -8)"
+}
+
+# The human approved the brief's Rigor at checkpoint 1, and it decides which checks run. Only frame
+# changes it: a ticket that turned Static into Low would otherwise leave the static base unchecked.
+if [ "$stage" != frame ]; then
+  mkdir -p "$fd/out"
+  was=$(git -C "$clone" merge-base "origin/${base:-$(default_branch "$clone")}" HEAD 2>/dev/null)
+  if [ -n "$was" ] && git -C "$clone" show "$was:.factory/brief.md" > "$fd/out/brief.$$" 2>/dev/null; then
+    mkdir -p "$fd/out/was.$$/.factory"; mv "$fd/out/brief.$$" "$fd/out/was.$$/.factory/brief.md"
+    was=$(rigor "$fd/out/was.$$"); rm -r "$fd/out/was.$$"
+    [ "$was" = "$(rigor "$clone")" ] || fail "this branch changes the brief's Rigor from $was to $(rigor "$clone"). The human approved it at checkpoint 1; only the frame stage changes it. Undo it, or hand back under Blocks why it is wrong"
+  fi
+  rm -f "$fd/out/brief.$$"
+fi
+
 case "$stage" in
 frame)
   need_sections "$fd/brief.md" "Why" "Goals" "Non-goals" "Done means" "Assumptions" "Release target"
   section "$fd/brief.md" "Done means" | grep -qE '^- \[ \]' \
     || fail "brief.md 'Done means' needs at least one '- [ ]' predicate a command or a user action can pass or fail"
   # The scripts size every later stage by this word, so it must be one they can read.
-  section "$fd/brief.md" "Rigor" | grep -m1 . | sed -E 's/^[^A-Za-z]*//' | grep -qiE '^(low|medium|high)([^a-z]|$)' \
-    || fail "brief.md needs a '## Rigor' section whose first word is Low, Medium or High (the factory sizes the tickets, reviews and retries by it)"
+  section "$fd/brief.md" "Rigor" | grep -m1 . | sed -E 's/^[^A-Za-z]*//' | grep -qiE '^(static|low|medium|high)([^a-z]|$)' \
+    || fail "brief.md needs a '## Rigor' section whose first word is Static, Low, Medium or High (the factory sizes the tickets, reviews and retries by it)"
+  if [ "$(rigor "$clone")" = static ]; then
+    s=$(bash "$(dirname "$0")/static.sh" "$clone" fits 2>&1) || fail "the brief's Rigor is Static, but $s"
+  fi
   echo "RIGOR $(rigor "$clone")"
   committed; changed .factory/brief.md ;;
 spec)
@@ -202,6 +225,7 @@ spec)
   fi
   echo "DECLINED $(echo "$res" | grep -cE '^[0-9]+\. \**Declined')"
   [ -f "$clone/GLOSSARY.md" ] || fail "GLOSSARY.md does not exist at the product root"
+  static_base
   committed; changed .factory/spec.md; changed .factory/spec-review.md ;;
 security)
   need_sections "$fd/security-review.md" "Threat model" "Attack surface" "Findings" "Mandatory controls"
@@ -228,6 +252,10 @@ tickets)
   if [ "$(rigor "$clone")" = low ]; then
     cnt=$(grep -oE '[0-9]+' "$made" | sort -u | wc -l | tr -d ' '); most=$(cfg low_rigor_max_tickets 3)
     [ "$cnt" -le "$most" ] || fail "the brief's Rigor is Low, so at most $most tickets (the walking skeleton, the feature, the polish), not $cnt. Merge them; close the extra issues with a comment"
+  fi
+  if [ "$(rigor "$clone")" = static ]; then
+    cnt=$(grep -oE '[0-9]+' "$made" | sort -u | wc -l | tr -d ' '); most=$(cfg static_max_tickets 2)
+    [ "$cnt" -le "$most" ] || fail "the brief's Rigor is Static, so at most $most tickets, not $cnt: the server is already built. Merge them; close the extra issues with a comment"
   fi
   # GitHub's issue list can lag a few seconds behind a new issue: wait until every created one shows.
   for try in 1 2 3 4; do
@@ -266,7 +294,7 @@ build)
   [ "$(ahead "$clone" "$branch" "$base")" != 0 ] || fail "branch $branch has no commits that are not on ${base:-main}"
   unticked=$(echo "$issue" | jq -r .body | awk 'tolower($0) ~ /^#+[ \t]*acceptance criteria/ {on=1; next} /^#/ {on=0} on && /^[ \t]*- \[ \]/' | grep -v -E '\(ruling: [^)]{10,}\)' | head -3)
   [ -z "$unticked" ] || fail "issue #$ticket still has unticked acceptance criteria. Tick each, or end it with '(ruling: <why it stands unmet>)': $unticked"
-  committed
+  committed; static_base --page
   # The scanner sees what a tired reviewer misses, so nothing the branch adds may carry a finding.
   scan diff || fail "the security scan (sast.sh) flags code this branch adds. Fix the code; a .semgrepignore or a nosemgrep comment does not count. If a finding is wrong, change the code so the scanner can see it is safe, and log the ruling:
 $scan_out"
@@ -307,6 +335,7 @@ $overrides"
   check_green
   echo "RISK $level" ;;
 verify)
+  static_base --page
   f="$fd/verify-report.md"
   [ -f "$f" ] || fail "verify-report.md does not exist"
   changed .factory/verify-report.md
@@ -362,6 +391,7 @@ deploy)
   grep -qE '^## Rollback' "$clone/docs/deployment.md" || fail "docs/deployment.md needs a '## Rollback' section"
   committed; check_green ;;
 ship)
+  static_base --page
   [ -f "$fd/RELEASE.md" ] || fail ".factory/RELEASE.md does not exist"
   version=$(head -1 "$fd/RELEASE.md" | sed -nE 's/.*[^0-9A-Za-z]v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
   [ -n "$version" ] || fail ".factory/RELEASE.md's first line must name the version, like '# Title v0.1.0'"

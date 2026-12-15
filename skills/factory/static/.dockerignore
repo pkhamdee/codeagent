@@ -1,0 +1,4 @@
+# The factory's static base. Written by static.sh: do not edit it here.
+*
+!public
+!deploy/nginx.conf

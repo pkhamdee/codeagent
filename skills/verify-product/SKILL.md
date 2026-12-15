@@ -36,7 +36,7 @@ When something passes too easily, suspect the way you observed it before you tru
 
 ## 3. Walk the user stories
 
-Walk the spec's user stories the same way, in batches. Pay most attention to first run from an empty state, bad input, and the failure paths. Check each line of the spec's Review focus, and each required control in `.factory/security-review.md`: try the bad input, read the response headers.
+Walk the spec's user stories the same way, in batches. Pay most attention to first run from an empty state, bad input, and the failure paths. Check each line of the spec's Review focus, and each required control in `.factory/security-review.md`: try the bad input, read the response headers. At the brief's Rigor **Static** the controls belong to the factory's static base: `deploy/smoke.sh` against dev and the carried `NETPOL` line are their proof, so cite those, start one adversary on the page itself, and send a fault in the base to the conductor under Blocks instead of filing a ticket for it.
 
 **A product with a web UI** also gets these checks, on one page of every kind it serves, each error page included. Tests and user stories pass without them. Use a headless browser you install in a temp dir, never the human's own browser, which is logged in to things.
 

@@ -93,11 +93,13 @@ blueprint:
         title: "⏸ Checkpoint 2: spec"
       gates:
         spec:
-          prompt: "Checkpoint 2 of 4. Review the spec in the pull request: the decisions a human would argue with, the UX, the open rulings, and every cold-reader item the run declined."
+          prompt: "Checkpoint 2 of 4 (2 and 3 at Rigor Static, when merging also approves the deploys to dev and QA). Review the spec in the pull request: the decisions a human would argue with, the UX, the open rulings, and every cold-reader item the run declined."
           outputs: "'merged' to approve, '/revise <notes>' to run the stage again with the notes, or 'closed' to stop."
       to:
         - stage: security
           when: The spec gate answered 'merged'.
+        - stage: tickets
+          when: The spec gate answered 'merged' and the brief's Rigor is Static. The spec pull request carried the static base's standing security review, so it was checkpoints 2 and 3 in one.
         - stage: spec
           when: The spec gate answered '/revise'.
         - stage: end
@@ -154,7 +156,7 @@ blueprint:
         - stage: deploy
           when: No open ticket is left and the product has not been made deployable yet.
         - stage: dev
-          when: No open ticket is left and the product is already deployable (a send-back from verify, QA or production).
+          when: No open ticket is left and the product is already deployable (Rigor Static, or a send-back from verify, QA or production).
         - stage: end
           when: Every remaining ticket is blocked by one that was given up on. The line stops for the human.
 
