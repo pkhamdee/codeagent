@@ -20,6 +20,11 @@ check_timeout_min = 20
 # Who approves. The GitHub logins whose merges and slash comments count at a checkpoint,
 # comma-separated. Empty means the login of your own gh account.
 approvers = ""
+# Delegated approval, for an unattended test run of the factory itself. Product slugs, comma-separated,
+# whose checkpoint pull requests approve.sh may merge on your behalf. It is read only from
+# factory.local.toml, never from this file, and only you write it there: the guard refuses a session
+# that sets it. A CRITICAL security review is never merged this way.
+delegate_checkpoints = ""
 # The factory's own GitHub identity (docs/BOT-SETUP.md). When this file holds a token, the
 # factory acts as that account, and your approval is something GitHub enforces.
 bot_token_file = "~/.config/codeagent/bot-token"

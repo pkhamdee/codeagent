@@ -109,6 +109,10 @@ if tool in ("Read", "Grep", "Glob"):
     sys.exit(0)
 
 if tool in ("Edit", "Write", "NotebookEdit"):
+    # Delegating checkpoint approval (approve.sh) is the human's own edit, in any session.
+    if Path(inp.get("file_path") or "").name == "factory.local.toml" and \
+            "delegate_checkpoints" in (inp.get("content") or "") + (inp.get("new_string") or ""):
+        deny("delegate_checkpoints in factory.local.toml is set by the human, in their own editor: it lets the factory merge a product's checkpoints.")
     if not confined:
         sys.exit(0)
     raw = inp.get("file_path") or inp.get("notebook_path") or ""
@@ -135,9 +139,12 @@ always = [
     (r"\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]+\s+)*[\"']?(/|~|\$HOME|\$\{HOME\})/?[\"']?(\s|$|\*)", "recursive delete of / or the home directory"),
     (r"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z)?sh\b", "piping a download into a shell"),
     (GITPUSH + r"[^;&|]*(--force\b|-f\b)", "force push"),
+    (r"\bFACTORY_LOCAL_TOML=", "pointing the factory at other machine settings (they hold delegate_checkpoints, which only the human sets)"),
     (r"\bFACTORY_UNREVIEWED=", "skipping the factory's own review check (the human sets it when starting Claude Code)"),
     (r"\b(npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b", "package publish"),
 ]
+if "delegate_checkpoints" in cmd and re.search(r"factory\.local\.toml", cmd) and re.search(r">|\b(tee|sed|rm|mv|cp|ln|dd|truncate|python3?|perl|awk|ed)\b", cmd):
+    deny("delegate_checkpoints in factory.local.toml is set by the human, in their own editor: it lets the factory merge a product's checkpoints.")
 for pat, what in always:
     if m := re.search(pat, cmd, re.I):
         deny(f"{what} is never allowed here. Find another way, or stop and say why.", m.group(0))
@@ -346,7 +353,8 @@ touches_factory = str(WORK) in cmd or str(WORK).replace(str(Path.home()), "~") i
     or inside(Path(call.get("cwd") or os.getcwd()).resolve(), WORK)
 if re.search(r"\bgh\s+pr\s+merge\b|\bgh\s+api\b[^;&|]*/pulls/\d+/merge\b", cmd):
     deny("merging a pull request here goes through land.sh (it waits for CI and never merges a checkpoint). "
-         "A checkpoint pull request is merged by the human, on GitHub.")
+         "A checkpoint pull request is merged by the human, on GitHub, "
+         "or by approve.sh for a product the human listed in delegate_checkpoints.")
 if touches_factory:
     rules = [
         (GITPUSH, "git push", "land.sh / release.sh"),

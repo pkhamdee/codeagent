@@ -111,6 +111,27 @@ has "with the accepted risk, verbatim" "$out" "demo only"
 db "d['comments'].append({'repo':'$R','pr':$pr,'id':105,'user':{'login':'tester'},'body':'/build A1, A4'})"
 has "an approver's /build names the advisories to build" "$(bash "$F/checkpoint.sh" $R "$pr" --since 103 2>/dev/null)" "BUILD A1, A4"
 
+# ---------------------------------------------------------------- delegated approval
+C=$(newrepo deleg); R=tester/deleg
+bash "$F/branch.sh" "$C" factory/frame >/dev/null; echo b > "$C/b.txt"; commit "$C" "frame"; gated "$C" factory/frame
+pr=$(bash "$F/land.sh" "$C" factory/frame "⏸ Checkpoint 1: brief" "$body" --checkpoint 2>/dev/null)
+out=$(bash "$F/approve.sh" "$C" $R "$pr" 2>&1); is "approve refuses a product the human did not list" "$?" 3; has "and says who merges" "$out" "NOT DELEGATED"
+echo 'delegate_checkpoints = "other, deleg"' > "$LOCAL"
+out=$(bash "$F/approve.sh" "$C" tester/land "$pr" 2>&1); has "approve refuses another repository" "$out" "is not deleg's repository"
+out=$(FAKE_CHECKS='[{"name":"test","status":"COMPLETED","conclusion":"FAILURE"}]' bash "$F/approve.sh" "$C" $R "$pr" 2>&1); has "approve refuses red CI" "$out" "CI failed"
+is  "and leaves the checkpoint open" "$(gh pr view "$pr" -R $R --json state --jq .state)" OPEN
+out=$(bash "$F/approve.sh" "$C" $R "$pr" 2>&1); has "approve merges a delegated product's checkpoint" "$out" "APPROVED $R#$pr"
+is  "which the checkpoint reads as the approver's merge" "$(bash "$F/checkpoint.sh" $R "$pr" 2>/dev/null | head -1)" MERGED
+has "it says so on the pull request" "$(python3 -c "import json;print([c['body'] for c in json.load(open('$FAKE/db.json'))['comments'] if c.get('pr')==$pr])")" "on the approver's behalf"
+has "and in the ledger" "$(ledger "$C" show)" "merged by approve.sh"
+bash "$F/branch.sh" "$C" issue/1-x >/dev/null; echo c > "$C/c.txt"; commit "$C" "ticket"; gated "$C" issue/1-x
+git -C "$C" push -q -u origin issue/1-x; pr=$(gh pr create -R $R --base main --head issue/1-x --title t --body-file "$body"); pr=${pr##*/}
+out=$(bash "$F/approve.sh" "$C" $R "$pr" 2>&1); has "approve refuses a pull request that is not a checkpoint" "$out" "not a checkpoint"
+bash "$F/branch.sh" "$C" factory/security >/dev/null; printf 'Verdict: CRITICAL\n' > "$C/.factory/security-review.md"; commit "$C" "security"; gated "$C" factory/security
+pr=$(bash "$F/land.sh" "$C" factory/security "⏸ Checkpoint 3: security review" "$body" --checkpoint 2>/dev/null)
+out=$(bash "$F/approve.sh" "$C" $R "$pr" 2>&1); is "approve never accepts a CRITICAL review" "$?" 3; has "that is the human's" "$out" "CRITICAL"
+rm -f "$LOCAL"
+
 # ---------------------------------------------------------------- gates: frame
 C=$(newrepo gate); R=tester/gate
 brief() { printf '# B\n## Why\n## Goals\n## Non-goals\n## Done means\n- [ ] works\n## Assumptions\n## Release target\n## Rigor\n%s\n' "${1:-High. it holds money}" > "$C/.factory/brief.md"; }
