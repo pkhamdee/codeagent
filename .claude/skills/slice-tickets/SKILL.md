@@ -26,7 +26,7 @@ Verification comes before features. Ticket 01 delivers the thinnest end-to-end p
 - One trivial behavior works end to end through the real user surface.
 - `.factory/check.sh` exists, is executable, and exits 0 only when the build, the linter or type checker, and the whole test suite pass. Start from the factory's template, `.claude/skills/slice-tickets/templates/check.sh`: it runs the commands you name, in order, and nothing else. Keep it that short. It is not where you defend against the product's own tests misbehaving: a test that fakes a pass is a review finding against that test, and `checks_intact` stops a weakened check. It must fail on a failing test. It installs what it needs or says exactly what is missing. The conductor runs it after every ticket.
 - `.github/workflows/ci.yml` runs `bash .factory/check.sh` on `pull_request` and on `push` to `main`, on `ubuntu-latest`, with a job timeout. Every later pull request must pass it before the conductor merges, so `check.sh` must work on a fresh Linux runner as well as on this machine. Pin each action by commit SHA with a `# vX.Y.Z` comment.
-- A secret scan: `.githooks/pre-commit` refuses to commit `.env` and `.env.*` files except `.env.example`, private keys, and token patterns (`-----BEGIN .*PRIVATE KEY`, `ghp_`, `github_pat_`, `AKIA`, `sk_live_`, `xox[bp]-`), installed by `git config core.hooksPath .githooks` in the setup command, and the same scan runs in CI over the pull request's diff.
+- A secret scan: `.githooks/pre-commit` refuses to commit `.env` and `.env.*` files except `.env.example`, private keys, and token patterns (`-----BEGIN .*PRIVATE KEY`, `ghp_`, `github_pat_`, `AKIA`, `sk_live_`, `xox[bp]-`), installed by `git config core.hooksPath .githooks` in the setup command, and the same scan runs in CI over the pull request's diff. It is a net for accidental commits, not a control against someone who crafts a commit to slip past it: keep it to these patterns, and say so in a comment at its top. bangkok-weather-lite's adversaries broke a hand-hardened scan three tickets running, each round filing the next.
 - `.factory/VERIFY.md` exists, written with the `verify-harness` skill: how to launch the product, drive it like a user, capture evidence, and clean up.
 - The ignore file, formatter, and test runner are set up per the spec's Global constraints.
 
@@ -79,7 +79,7 @@ The end-to-end behavior this ticket makes work, from the user's point of view.
 Constraints from the spec that bind this ticket, copied with their exact values.
 ```
 
-Start every issue body with the line `> 🤖 codeagent · written by the factory, not by a human.` (the guard refuses an issue without it). The conductor reads the blocked-by edges, the labels, the parent, and the `- [ ]` items under `## Acceptance criteria`. Keep them exactly in this form. Name other tickets as `#<n>` in prose.
+Start every issue body with `🤖 codeagent:` (the guard refuses an issue without it). Pass the body inline (`--body` with a quoted heredoc) or with `--body-file <path>`. The conductor reads the blocked-by edges, the labels, the parent, and the `- [ ]` items under `## Acceptance criteria`. Keep them exactly in this form. Name other tickets as `#<n>` in prose.
 
 Keep file paths and code bodies out. Give interface names, types, and exact values. The builder writes the body.
 

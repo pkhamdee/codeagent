@@ -24,7 +24,7 @@ Use the `writing` skill. Write or tighten `README.md`:
 - Development: how to run `check.sh`, where the spec lives, that tickets are the repo's `factory:ticket` issues, and that every change lands on `main` by pull request from an `issue/<n>-<slug>` branch.
 - Deployment: the three environments and their URLs, and a pointer to `docs/deployment.md`.
 
-Then prove the quickstart. Clone your branch to a temp dir (`git clone -b <branch> <product> /tmp/ship-<slug>`) and run the commands exactly as written. Fix the README or the product until they work as written.
+If the repository is private (`gh repo view <repo> --json visibility`), a stranger's `git clone` fails: the quickstart says access is needed, and the release note's Attention says the repo is private. Then prove the quickstart. Clone your branch to a temp dir (`git clone -b <branch> <product> /tmp/ship-<slug>`) and run the commands exactly as written. Fix the README or the product until they work as written.
 
 Add a `LICENSE` only if the idea names one. Otherwise note the gap in the release note.
 
