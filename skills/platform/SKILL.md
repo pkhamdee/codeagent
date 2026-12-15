@@ -68,6 +68,10 @@ kubectl -n <slug>-<env> get deploy,pods,ingress
 curl -s http://localhost:30500/v2/<slug>/tags/list          # on the node (a laptop VM: http://<node-ip>:30500 from the host)
 ```
 
+## The NetworkPolicy proof
+
+`bash skills/platform/scripts/netprobe.sh <clone> <env>` asks the product's pod from a throwaway pod in the `default` namespace, with Traefik's Service as the control, and prints `NETPOL <env> HOLDS`, `FAILS` or `UNPROVEN <why>`. The output is kept in `<clone>/.factory/out/netpol-probe-<env>.txt` for the verify run. It proves ingress from another namespace only.
+
 ## Human-only
 
 - Removing a product from the cluster: delete its three `<fleet_path>/<slug>-*.yaml` files by fleet PR, then `kubectl delete namespace <slug>-dev <slug>-qa <slug>-prod` (prune is disabled on them, so Flux leaves them), then `kubectl -n flux-system delete secret <slug>-deploy-key` and the repo's deploy key.

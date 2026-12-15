@@ -47,6 +47,8 @@ Walk the spec's user stories the same way, in batches. Pay most attention to fir
 
 Run the same checks on a page you broke on purpose, so you know they can fail. Something a user cannot read or do is a ticket. The rest goes under Notes for the human.
 
+**The NetworkPolicy proof is the conductor's.** Proving it needs a pod in the cluster, and you create none. The conductor ran `platform/scripts/netprobe.sh` after the promotion: copy `.factory/out/netpol-probe-dev.txt` to `.factory/evidence/verify/` and cite it for that control. `HOLDS` proves it; `FAILS` is a finding; `UNPROVEN`, or no file, goes in the report's Notes as a limit with its reason, and is not a finding against the product. Do not write a probe script for the human to run.
+
 ## 4. Interrogate
 
 Use the `interrogate` skill. Adversaries attack the product, and only findings proven by a run survive. Give them the brief's intent and the clone path, and have one of them build and run the image from `docs/deployment.md`.
