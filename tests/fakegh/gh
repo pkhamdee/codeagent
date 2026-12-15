@@ -79,6 +79,7 @@ try:
         n = nextnum()
         db["prs"].append({"repo": repo, "number": n, "head": opt("--head"), "base": opt("--base"), "title": opt("--title"),
                           "body": Path(opt("--body-file")).read_text(), "state": "OPEN", "labels": [], "mergedBy": None})
+        print("Creating pull request for a branch\nhint: use gh event listen to wait", file=sys.stderr)   # as the real gh does
         print(f"https://github.com/{repo}/pull/{n}")
     elif a[:2] == ["pr", "edit"]:
         p = pr(a[2])

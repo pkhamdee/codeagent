@@ -313,13 +313,18 @@ qa_passed() { [ "$(deployment_state "$1" qa "$2")" = success ]; }
 # wait_checks <repo> <pr> <branch> <clone>: wait until every check on the PR is done.
 # Prints nothing and returns 0 when all passed; prints the reason and returns 1 otherwise.
 wait_checks() {
-  local repo=$1 pr=$2 branch=$3 clone=$4 deadline first rollup n pending bad run
+  local repo=$1 pr=$2 branch=$3 clone=$4 deadline first rollup n pending bad run unread=0
   local has_ci=""
   [ -n "$(git -C "$clone" ls-tree -r --name-only "$branch" .github/workflows 2>/dev/null)" ] && has_ci=1
   deadline=$(( $(date +%s) + $(cfg ci_timeout_min 30) * 60 ))
   first=$(( $(date +%s) + 180 ))
   while :; do
-    rollup=$(gh pr view "$pr" -R "$repo" --json statusCheckRollup --jq '.statusCheckRollup')
+    if ! rollup=$(gh pr view "$pr" -R "$repo" --json statusCheckRollup --jq '.statusCheckRollup' 2>&1); then
+      unread=$((${unread:-0} + 1))
+      [ "$unread" -ge 5 ] && { echo "cannot read pull request #$pr in $repo: $(echo "$rollup" | tail -1)"; return 1; }
+      sleep "${LAND_RETRY_SLEEP:-15}"; continue
+    fi
+    unread=0
     n=$(echo "$rollup" | jq 'length')
     if [ "$n" = 0 ]; then
       [ -z "$has_ci" ] && return 0
@@ -392,7 +397,11 @@ land() {
     # pull request all the same: look for it before trying again.
     local try=0
     while :; do
-      url=$(gh pr create -R "$repo" --base "$base" --head "$branch" --title "$title" --body-file "$body" 2>&1) && { pr=${url##*/}; break; }
+      # stderr goes to its own file: gh also prints progress and hints there, and the number is read
+      # from the URL on stdout (with 2>&1 the "number" was a hint line, and the wait never ended).
+      url=$(gh pr create -R "$repo" --base "$base" --head "$branch" --title "$title" --body-file "$body" 2>"$body.err") \
+        && { pr=$(echo "$url" | sed -nE 's#.*/pull/([0-9]+).*#\1#p' | tail -1); rm -f "$body.err"; [ -n "$pr" ] && break; }
+      url=$(cat "$body.err" 2>/dev/null); rm -f "$body.err"
       pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number --jq '.[0].number // empty' 2>/dev/null)
       [ -n "$pr" ] && break
       try=$((try + 1))
