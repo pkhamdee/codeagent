@@ -319,9 +319,10 @@ wait_checks() {
   deadline=$(( $(date +%s) + $(cfg ci_timeout_min 30) * 60 ))
   first=$(( $(date +%s) + 180 ))
   while :; do
-    if ! rollup=$(gh pr view "$pr" -R "$repo" --json statusCheckRollup --jq '.statusCheckRollup' 2>&1); then
+    # Never 2>&1 here: gh prints hints on stderr, and they are not JSON.
+    if ! rollup=$(gh pr view "$pr" -R "$repo" --json statusCheckRollup --jq '.statusCheckRollup' 2>/dev/null) || ! echo "$rollup" | jq -e 'type == "array"' >/dev/null 2>&1; then
       unread=$((${unread:-0} + 1))
-      [ "$unread" -ge 5 ] && { echo "cannot read pull request #$pr in $repo: $(echo "$rollup" | tail -1)"; return 1; }
+      [ "$unread" -ge 5 ] && { echo "cannot read pull request #$pr in $repo (gh pr view failed 5 times)"; return 1; }
       sleep "${LAND_RETRY_SLEEP:-15}"; continue
     fi
     unread=0

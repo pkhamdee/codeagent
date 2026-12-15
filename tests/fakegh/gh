@@ -87,6 +87,7 @@ try:
             p["labels"].append(opt("--add-label"))
     elif a[:2] == ["pr", "view"]:
         p = pr(a[2])
+        print("hint: if you need to wait for this pull request, use gh event listen", file=sys.stderr)   # as the real gh does
         out({"state": p["state"], "headRefName": p["head"], "labels": [{"name": l} for l in p["labels"]],
              "mergedBy": {"login": p["mergedBy"]} if p["mergedBy"] else None,
              "statusCheckRollup": json.loads(os.environ.get("FAKE_CHECKS", "[]"))})

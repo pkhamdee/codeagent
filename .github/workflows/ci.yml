@@ -7,12 +7,8 @@ permissions:
   contents: read
 jobs:
   test:
-    # Both hosts the factory runs on: a Mac (bash 3.2, BSD tools) and a Linux server (bash 5, GNU tools).
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    # The factory runs on a Linux server (bash 5, GNU tools). The Mac it began on is gone.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,7 +16,6 @@ jobs:
         run: for f in skills/*/scripts/*.sh tests/run.sh; do bash -n "$f"; done
       - name: ShellCheck (errors)
         run: |
-          command -v shellcheck >/dev/null || brew install shellcheck >/dev/null
           shellcheck -S error skills/*/scripts/*.sh tests/run.sh
       - name: No hidden characters in what agents read
         run: python3 skills/forge-skill/scripts/scan.py skills workers stages scorers .claude CLAUDE.md factory.yaml > scan.txt || { grep '^HIDDEN' scan.txt; exit 1; }
@@ -36,7 +31,6 @@ jobs:
         run: bash tests/run.sh
       - name: Scripts, on a machine with its own settings
         # A server's factory.local.toml must not change what the tests see (tests/run.sh moves it aside).
-        if: runner.os == 'Linux'
         run: |
           printf 'app_domain = "apps.example.com"\ntls_resolver = "le"\nfleet_path = "clusters/server"\nwork_dir = "/nowhere"\n' > factory.local.toml
           bash tests/run.sh
