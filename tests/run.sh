@@ -847,6 +847,34 @@ is  "two tickets' decision rows merge without a runner" "$(bash "$W" "$CP" sync 
 is  "both rows are kept, the header once" "$(sort "$w6/.factory/decisions.tsv" | tr '\n' '|')" "t1	five|t2	six|when	what|"
 is  "and nothing is left half merged" "$(git -C "$w6" status --porcelain | wc -l | tr -d ' ')" 0
 
+# ---------------------------------------------------------------- platform: the NetworkPolicy proof
+C=$(newrepo probe); mkdir -p "$FAKE/nbin"
+cat > "$FAKE/nbin/kubectl" <<'K'
+#!/bin/sh
+# What the probe reads, and what the probe pod "saw": $PROBE_SAYS.
+case "$*" in
+  *"get networkpolicy"*) [ -n "${NO_POLICY:-}" ] || echo networkpolicy.networking.k8s.io/web ;;
+  *"get pods"*) echo web-1 ;;
+  *podIP*) echo 10.42.0.9 ;;
+  *containerPort*) echo 8080 ;;
+  *".image"*) echo localhost:30500/probe@sha256:1 ;;
+  *"get svc traefik"*) echo 10.43.0.1 ;;
+  run\ *|*" run "*) printf '%s\n' "$PROBE_SAYS" ;;
+esac
+exit 0
+K
+chmod +x "$FAKE/nbin/kubectl"
+np() { PROBE_SAYS="$1" PATH="$FAKE/nbin:$PATH" bash "$ROOT/skills/platform/scripts/netprobe.sh" "$C" dev 2>&1; }
+out=$(np 'control: answered
+server: no answer'); is "a server that keeps another namespace out" "$?" 0; has "is a policy that HOLDS" "$out" "NETPOL dev HOLDS"
+has "the proof is kept for the verify run" "$(cat "$C/.factory/out/netpol-probe-dev.txt")" "NETPOL dev HOLDS"
+out=$(np 'control: answered
+server: ANSWERED'); is "a server that answers the probe" "$?" 1; has "FAILS" "$out" "NETPOL dev FAILS"
+out=$(np 'control: no answer
+server: no answer'); is "silence with a dead control proves nothing" "$?" 3; has "and says so" "$out" "UNPROVEN the control did not answer"
+out=$(np 'tool: none'); has "an image with nothing to ask with is UNPROVEN" "$out" "neither curl nor wget"
+out=$(NO_POLICY=1 np ''); has "no policy is UNPROVEN, not a pass" "$out" "UNPROVEN no NetworkPolicy"
+
 # ---------------------------------------------------------------- platform: the baseline reaches Traefik's entry point
 # bootstrap.sh's Traefik values, as Helm would read them: the middleware must sit under ports.<ep>.http.
 traefik_mw() { python3 - "$ROOT/skills/platform/scripts/bootstrap.sh" <<'PY'

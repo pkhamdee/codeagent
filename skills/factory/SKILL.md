@@ -146,7 +146,7 @@ Merging checkpoint 3 is the human's go-ahead for this section and for QA: the bo
 
 1. `bash $P/bootstrap.sh` (idempotent: Flux on the cluster synced from the fleet repo, the image registry, and the platform's security baseline: headers, HSTS, an in-flight cap per product host).
 2. Runner with `deploy-pipeline` on `factory/deploy`, with `carry <clone> deploy` (the controls the security review gave this stage, environment facts). Gate `deploy`, land.
-3. `bash $P/onboard.sh <clone>`, then `bash $P/promote.sh <clone> dev`. It prints `LIVE dev ...` or `FAILED dev ...`. On FAILED, rerun the deploy runner on `factory/deploy-<k>` with that output as the gate failure, land, promote again.
+3. `bash $P/onboard.sh <clone>`, then `bash $P/promote.sh <clone> dev`. It prints `LIVE dev ...` or `FAILED dev ...`. After every `LIVE dev`, run `bash $P/netprobe.sh <clone> dev`: it proves the NetworkPolicy from a throwaway pod, which no runner may create, and writes `<clone>/.factory/out/netpol-probe-dev.txt`. `NETPOL dev FAILS` is a failed deploy, like `FAILED dev`. Carry its last line to verify either way (`carry.verify.netpol`), so the run cites the file and writes no probe of its own. On FAILED, rerun the deploy runner on `factory/deploy-<k>` with that output as the gate failure, land, promote again.
 
 After any later merge to `main` (a fix after QA or a rejection), promote dev again before verifying or cutting a candidate. The deploy runner is not needed again.
 

@@ -58,7 +58,7 @@ else
 echo "client_ip=not visible (Traefik's Service uses externalTrafficPolicy ${policy:-Cluster, or the cluster could not be read}: behind the node's load balancer every client arrives from one address, so a per-client rate limit, in Traefik or in the app, is one bucket shared by everyone. Do not require one; cap work per request and in flight instead)"
 fi
 echo "manifests=confined (manifests.sh refuses cluster-scoped objects and other namespaces at the gate and at promotion)"
-echo "ingress_controller=traefik (namespace kube-system); network_policy=k3s built-in controller; required (the deploy gate wants a NetworkPolicy in every environment, so it is a required control, never an advisory; prove it in verify)"
+echo "ingress_controller=traefik (namespace kube-system); network_policy=k3s built-in controller; required (the deploy gate wants a NetworkPolicy in every environment, so it is a required control, never an advisory. Its proof needs a pod, which no factory agent may create: the conductor runs platform/scripts/netprobe.sh after each promotion, and verify cites <clone>/.factory/out/netpol-probe-<env>.txt. Require no other proof of it)"
 if [ $# -gt 0 ]; then
   for e in dev qa prod; do echo "url_$e=$(app_url "$1" "$e")"; done
 fi

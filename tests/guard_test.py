@@ -45,6 +45,8 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", f"bash skills/factory/scripts/sast.sh {W}/x diff", 0),   # reads only
     ("stage-runner", "Bash", f"bash skills/factory/scripts/land.sh {W}/x b t f", 2),
     ("stage-runner", "Bash", f"bash skills/platform/scripts/promote.sh {W}/x prod v1.0.0", 2),
+    ("stage-runner", "Bash", f"bash skills/platform/scripts/netprobe.sh {W}/x dev", 2),   # it creates a pod: the conductor's
+    ("", "Bash", f"bash skills/platform/scripts/netprobe.sh {W}/x dev", 0),
     ("stage-runner", "Bash", "DOCKER_HOST=x docker build -t a:try .", 0),
     ("stage-runner", "Bash", "docker push a:try", 2),
     ("stage-runner", "Bash", "kubectl kustomize deploy/overlays/dev", 0),
