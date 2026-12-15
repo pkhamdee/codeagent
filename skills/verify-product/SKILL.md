@@ -53,7 +53,7 @@ Use the `interrogate` skill. Adversaries attack the product, and only findings p
 
 ## 5. File tickets
 
-For each `NOT VERIFIED` predicate, failed story, and surviving finding, create a ticket issue in the format of the `slice-tickets` skill: labels `factory:ticket`, `factory:verify`, and `ready-for-agent`, `--parent` the spec issue (`gh issue list -R <repo> --label factory:spec`), and `--blocked-by` only another open ticket it truly needs. Before creating one, list the open tickets (`gh issue list -R <repo> --label factory:ticket`) so a rerun never files a duplicate. In What to build, give the exact command that shows the failure, what it printed, and what the brief or spec requires. Merge failures that share a root cause into one ticket.
+For each `NOT VERIFIED` predicate, failed story, and surviving finding, create a ticket issue in the format of the `slice-tickets` skill, its body written to `<clone>/.factory/out/issue-<slug>.md` as that skill says (never a fixed `/tmp` name: hello-world #22 to #24 went out with another product's stale ticket text): labels `factory:ticket`, `factory:verify`, and `ready-for-agent`, `--parent` the spec issue (`gh issue list -R <repo> --label factory:spec`), and `--blocked-by` only another open ticket it truly needs. Before creating one, list the open tickets (`gh issue list -R <repo> --label factory:ticket`) so a rerun never files a duplicate. In What to build, give the exact command that shows the failure, what it printed, and what the brief or spec requires. Merge failures that share a root cause into one ticket.
 
 For each `INCONCLUSIVE`, file a ticket that makes it verifiable (a missing fixture, a harness gap).
 
