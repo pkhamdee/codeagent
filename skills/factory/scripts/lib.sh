@@ -259,6 +259,9 @@ main_clone() {
   case "$d" in /*) ;; *) d="$(cd "$1" && cd "$d" && pwd -P)" ;; esac
   echo "${d%/.git}"
 }
+# slug_of <dir>: the product's slug, the name of its clone, also from a worktree, whose own
+# directory is named after its branch (hello-world #13-#15 failed the manifests check on that).
+slug_of() { basename "$(main_clone "$1")"; }
 ledger() {
   local f; f="$(main_clone "$1")/.factory/ledger"; mkdir -p "${f%/ledger}"; touch "$f"
   case "$2" in
@@ -296,7 +299,7 @@ app_url() { if [ -n "$TLS_RESOLVER" ]; then echo "https://$(app_host "$1" "$2")"
 # "inactive" GitHub adds when another Deployment succeeds. Returns 1 when GitHub could not be read.
 deployment_state() {
   local repo url ids id state
-  repo=$(repo_of "$1"); url=$(app_url "$(basename "$1")" "$2")
+  repo=$(repo_of "$1"); url=$(app_url "$(slug_of "$1")" "$2")
   ids=$(gh api "repos/$repo/deployments?environment=$2&sha=$3" --jq '.[].id' 2>/dev/null) || return 1
   for id in $ids; do
     state=$(gh api "repos/$repo/deployments/$id/statuses" --jq "[.[] | select(.environment_url == \"$url\")][0].state // empty" 2>/dev/null) || return 1

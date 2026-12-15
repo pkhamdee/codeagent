@@ -240,7 +240,12 @@ tickets)
         (if (.parent.number // 0) != $spec then "#\(.number): not a sub-issue of the spec issue #\($spec)" else empty end),
         (if ((.body // "") | test("(?ims)^#+\\s*Acceptance criteria.*?^\\s*- \\[[ xX]\\]")) | not then "#\(.number): no - [ ] items under an Acceptance criteria heading" else empty end),
         (.number as $n | [.blockedBy.nodes[] | select(.state == "OPEN") | .number | select((. as $d | $nums | index($d)) == null or . >= $n)]
-          | if length > 0 then "#\($n): blocked by \(.) which is not an earlier open factory:ticket issue" else empty end)
+          | if length > 0 then "#\($n): blocked by \(.) which is not an earlier open factory:ticket issue" else empty end),
+        # An edge serialises the line, so each one says what the ticket takes from its blocker
+        # (hello-world #7, the README, waited on #6 though it needed only the skeleton).
+        (.number as $n | (.body // "") as $b | [.blockedBy.nodes[].number
+          | select(. as $d | $b | test("(?im)^[ \\t]*[-*]?[ \\t]*Blocked by #\($d)\\b[^\\n]*?:[ \\t]*\\S[^\\n]{9,}") | not)]
+          | if length > 0 then "#\($n): blocked by \(.) with no line \"Blocked by #<n>: <what this ticket takes from it>\" in its body. Name the file, interface or behavior it needs, or drop the edge so the two build at once" else empty end)
       ] + (if ([$t[0].blockedBy.nodes[] | select(.state == "OPEN")] | length) > 0
            then ["the first ticket #\($t[0].number) must have no blockers (it is the walking skeleton)"] else [] end))
       | .[0] // empty end')
@@ -329,7 +334,7 @@ deploy)
   for env in dev qa prod; do
     kubectl kustomize "$clone/deploy/overlays/$env" > /tmp/factory-$$-$env.yaml 2>&1 \
       || fail "kubectl kustomize deploy/overlays/$env failed: $(tail -5 /tmp/factory-$$-$env.yaml)"
-    slug=$(basename "$clone")
+    slug=$(slug_of "$clone")
     grep -qE "^[[:space:]]*namespace: $slug-$env\$" /tmp/factory-$$-$env.yaml \
       || fail "deploy/overlays/$env does not put its objects in namespace $slug-$env"
     grep -qE "imagePullPolicy: (IfNotPresent|Never)" /tmp/factory-$$-$env.yaml \
