@@ -44,9 +44,11 @@ max_parallel_builds = 3
 # product to build its own.
 platform_baseline = "on"
 platform_inflight_per_host = 256
-# Rigor. The brief's "## Rigor" line (Low, Medium or High) sizes the work. At Low the scripts allow
+# Rigor. The brief's "## Rigor" line (Static, Low, Medium or High) sizes the work. Static is Low with the
+# factory's own server (skills/factory/static) and no security or deploy stage. At Low the scripts allow
 # fewer tickets, fix rounds and attempts; the skills also run one adversary pass and a targeted re-verify.
 low_rigor_max_tickets = 3
+static_max_tickets = 2
 low_rigor_fix_rounds = 2
 low_rigor_max_attempts = 2
 # A ticket that changes more lines than this outside tests and records is graded at least

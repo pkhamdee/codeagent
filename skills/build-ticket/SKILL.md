@@ -27,6 +27,8 @@ If the tree is dirty from a dead run, look at the changes. Keep what this ticket
 
 Run `bash .factory/check.sh` before you change anything (for ticket 01 it does not exist yet). If it is red, fixing it is your first unit. Never build on a red base.
 
+At Rigor **Static**, everything the product serves goes under `public/`, with no script and no form. `Dockerfile`, `deploy/`, `docs/deployment.md`, `.dockerignore` and `.factory/security-review.md` are the factory's static base: never edit them, and write no test for them. To see the page as it is served, use "Try it without the cluster" in `docs/deployment.md`.
+
 ## 2. Build test-first
 
 Use the `tdd-loop` skill. One acceptance criterion at a time:
@@ -117,7 +119,7 @@ The report names every path `risk.sh` listed, with what was tried against it: th
 
 When a medium change becomes high after a fix, the gate wants the adversary. Grade again after your last fix.
 
-At the brief's **Low** rigor, the adversary gets one pass. Fix what it proves test-first and have the fix reviewed (section 4), but do not send it again: record its report with `Round: 0` or `1`, and list what the fixes changed. The review gets two fix rounds (`low_rigor_fix_rounds`). Change `check.sh` only to add a command; it is not this ticket's to harden.
+At the brief's **Low** or **Static** rigor, the adversary gets one pass. Fix what it proves test-first and have the fix reviewed (section 4), but do not send it again: record its report with `Round: 0` or `1`, and list what the fixes changed. The review gets two fix rounds (`low_rigor_fix_rounds`). Change `check.sh` only to add a command; it is not this ticket's to harden.
 
 ## 6. Close the ticket
 

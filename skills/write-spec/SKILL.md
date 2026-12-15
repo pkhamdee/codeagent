@@ -20,6 +20,8 @@ The human reads the spec at the second checkpoint, and a security architect thre
 
 Read `.factory/brief.md` and `.factory/idea.md`. Read `principles`. If the product repo already has code (a later cycle), read enough of it to explain how the relevant parts work today.
 
+**When the brief's Rigor is Static**, the server is not yours to design. The conductor has already committed the factory's static base on this branch: `Dockerfile`, `deploy/`, `docs/deployment.md` and `.factory/security-review.md`. Read `deploy/nginx.conf` and that review, state "served by the factory's static base" as the one Global constraint about serving, and edit none of those files (the gate compares them with the factory's copy). The product's files live under `public/`, starting at `public/index.html`. Specify only what a visitor sees and how it is checked; skip section 3's two shapes, and write no ADR. One or two pages is a full spec here. If the brief turns out to need a script, a form, or anything from another host, stop: it is not Static, and the hand-back says so under Blocks.
+
 ## 2. Name things
 
 Use the `domain-model` skill. Write `GLOSSARY.md`: each domain term, one definition, and the words to avoid for it. Use these terms, and only these, everywhere after. One name per thing.

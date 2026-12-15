@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The factory's static base. Written by static.sh: do not edit it here.
+# What every environment runs. An overlay adds only its namespace, its host name and, in prod,
+# a second replica. No ConfigMap and no Secret: the server reads no setting.
+resources:
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - networkpolicy.yaml

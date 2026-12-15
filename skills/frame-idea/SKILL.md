@@ -91,7 +91,8 @@ What a release consists of for this product. Every release is a `release/N.x` br
 (a tagged repo that installs and runs from the README, a built binary, a container image).
 
 ## Rigor
-Low, Medium, or High as the first word, then why. Money, personal data, accounts, writes, or anything hard to undo raise it. The factory sizes everything after by this word (the gate prints `RIGOR <level>`): at Low, three tickets at most, one review fix round, one adversary pass, two attempts per stage. Do not pick High to be safe: it buys ceremony, not safety, and the security review and gates run at every level.
+Static, Low, Medium, or High as the first word, then why. Money, personal data, accounts, writes, or anything hard to undo raise it. The factory sizes everything after by this word (the gate prints `RIGOR <level>`): at Low, three tickets at most, one review fix round, one adversary pass, two attempts per stage. Do not pick High to be safe: it buys ceremony, not safety, and the security review and gates run at every level.
+**Static** is for a product that is only files: HTML, CSS, images, fonts. No script, no form, no data, no server code, nothing loaded from another host. The factory then supplies the server, the manifests, the smoke test and a standing security review, the line skips the security and deploy stages, and checkpoint 2 is also checkpoint 3. Say under Release target "served by the factory's static base". One script, one form or one outside font makes it Low: the gate refuses it at Static, and the served page blocks it.
 ```
 
 Approaches covers how it gets built at the level a user would care about: platform, language, where data lives. Detailed design belongs to the spec stage. When the idea names a stack, use it.

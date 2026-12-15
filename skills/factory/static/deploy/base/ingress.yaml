@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: __SLUG__
+spec:
+  ingressClassName: traefik
+  rules:
+    # A placeholder. Each overlay sets its own, and the platform replaces that with the
+    # cluster's real host name at promotion, and adds TLS where the cluster has it.
+    - host: __SLUG__.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: __SLUG__
+                port:
+                  name: http

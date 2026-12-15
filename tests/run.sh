@@ -150,10 +150,11 @@ echo dirty > "$C/untracked.txt"; brief
 out=$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1); has "uncommitted work fails" "$out" "uncommitted changes"
 git -C "$C" checkout -q . ; rm -f "$C/untracked.txt"
 brief "Somewhat careful"; commit "$C" "frame: vague rigor"
-has "the brief's rigor must be a word the scripts read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "first word is Low, Medium or High"
+has "the brief's rigor must be a word the scripts read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "first word is Static, Low, Medium or High"
 brief "**Low.** No money, no personal data."; commit "$C" "frame: low"
 has "the frame gate says the rigor it read" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "RIGOR low"
 # at low rigor: fewer tickets, two fix rounds, two attempts
+git -C "$C" push -q origin factory/frame:main; git -C "$C" fetch -q origin   # the human merged the brief
 db "d['issues'].append({'repo':'$R','number':40,'state':'OPEN','title':'spec','labels':[{'name':'factory:spec'}],'body':''})"
 mkdir -p "$C/.factory/out"; printf '41\n42\n43\n44\n' > "$C/.factory/out/tickets.txt"
 has "a low-rigor product gets at most three tickets" "$(bash "$F/gate.sh" tickets "$C" factory/frame 2>&1)" "at most 3 tickets"
@@ -354,6 +355,52 @@ out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "naming it passes" "$out"
 git -C "$C" tag v0.2.0; printf '# risk v0.2.1\n## Attention\nNo flags\n' > "$C/.factory/RELEASE.md"; echo 0.2.1 >> "$C/CHANGELOG.md"; commit "$C" "next"
 out=$(bash "$F/gate.sh" ship "$C" issue/7-t 2>&1); has "a ticket already released is not asked for again" "$out" "VERSION 0.2.1"
 git -C "$C" tag -d v0.2.0 >/dev/null
+
+# ---------------------------------------------------------------- Rigor Static: the factory's own server (static.sh)
+C0=$C; R0=$R; C=$(newrepo tiny); R=tester/tiny; ST="$F/static.sh"
+staticbrief() { printf '# B\n## Why\n## Goals\n## Non-goals\n## Done means\n- [ ] works\n## Assumptions\n## Release target\n## Rigor\n%s\n' "${1:-Static. files only}" > "$C/.factory/brief.md"; }
+git -C "$C" checkout -q -b factory/frame; staticbrief; commit "$C" "frame"
+has "the frame gate takes Static" "$(bash "$F/gate.sh" frame "$C" factory/frame 2>&1)" "RIGOR static"
+git -C "$C" checkout -q -b own; echo 'FROM scratch' > "$C/Dockerfile"; staticbrief; echo >> "$C/.factory/brief.md"; commit "$C" "own server"
+has "but not for a product with a server of its own" "$(bash "$F/gate.sh" frame "$C" own 2>&1)" "has a server or deployment of its own (Dockerfile"
+out=$(bash "$ST" "$C" install 2>&1); is "nor does the base replace it" "$?:$(cat "$C/Dockerfile")" "1:FROM scratch"
+git -C "$C" checkout -q factory/frame; git -C "$C" checkout -q -b lowb; staticbrief "Low. a script"; commit "$C" "low"
+has "a Low product does not get the base" "$(bash "$ST" "$C" install 2>&1)" "Rigor is not Static"
+git -C "$C" checkout -q factory/frame; git -C "$C" push -q origin factory/frame:main; git -C "$C" fetch -q origin; git -C "$C" checkout -q -b factory/spec
+printf '# S\n## Problem\n## Solution\n## User stories\n## Implementation decisions\n## Testing decisions\n## Out of scope\n' > "$C/.factory/spec.md"
+echo 'No findings.' > "$C/.factory/spec-review.md"; echo g > "$C/GLOSSARY.md"; commit "$C" "spec"
+specgate() { bash "$F/gate.sh" spec "$C" factory/spec 2>&1; }
+has "the spec gate wants the base at Static" "$(specgate)" "Dockerfile is missing"
+has "the base installs" "$(bash "$ST" "$C" install 2>&1)" "STATIC ok"
+has "and passes the spec gate" "$(specgate)" "PASS spec"
+db "d['issues'].append({'repo':'$R','number':50,'state':'OPEN','title':'spec','labels':[{'name':'factory:spec'}],'body':''})"
+mkdir -p "$C/.factory/out"; printf '51\n52\n53\n' > "$C/.factory/out/tickets.txt"
+has "a static product gets at most two tickets" "$(bash "$F/gate.sh" tickets "$C" factory/spec 2>&1)" "at most 2 tickets"
+has "its standing review passes the security gate" "$(bash "$F/gate.sh" security "$C" factory/spec 2>&1)" "PASS security"
+h=$(git -C "$C" rev-parse HEAD); bash "$ST" "$C" install >/dev/null; is "installing again changes nothing" "$(git -C "$C" rev-parse HEAD)" "$h"
+hasnt "no placeholder is left" "$(git -C "$C" grep -l __SLUG__ || true)" "deploy"
+tweak() { (cd "$C" && eval "$2"); commit "$C" "tweak"; has "refused: $1" "$(bash "$ST" "$C" check --page 2>&1)" "$3"; git -C "$C" reset -q --hard "$h"; }
+mkdir -p "$C/public"; echo '<p>one = two</p>' > "$C/public/index.html"; commit "$C" "page"; h=$(git -C "$C" rev-parse HEAD)
+has "a page with no script passes" "$(bash "$ST" "$C" check --page 2>&1)" "STATIC ok"
+tweak "an edited server" "echo '# x' >> deploy/nginx.conf" "deploy/nginx.conf is not the factory's copy"
+tweak "an edited security review" "sed -i.bak s/CLEAR/CRITICAL/ .factory/security-review.md; rm .factory/*.bak" "security-review.md is not the factory's copy"
+tweak "an extra manifest" "echo x > deploy/base/extra.yaml" "deploy/base/extra.yaml is not part of the static base"
+tweak "a script" "echo '<script>1</script>' >> public/index.html" "has a script"
+tweak "an event handler across lines" "printf '<img src=a\n onerror=x>' >> public/index.html" "has a script"
+tweak "a script file" "echo 1 > public/a.js" "not a kind of file"
+tweak "a link out of public/" "ln -s /etc/passwd public/p.txt" "is a link"
+tweak "a dot file" "echo k > public/.env" "is a dot file"
+tweak "no page" "git rm -q public/index.html" "public/index.html does not exist"
+# an older base is brought up to date, and the build gate's check rule accepts how
+(cd "$C" && echo '# old' >> deploy/smoke.sh && echo '# old' >> Dockerfile); commit "$C" "an older base"; git -C "$C" push -q origin HEAD:main; git -C "$C" fetch -q origin
+git -C "$C" checkout -q -b issue/1-u; has "an older base is updated" "$(bash "$ST" "$C" install 2>&1)" "STATIC ok"
+has "with its smoke test in a check commit of its own" "$(bash "$F/gate.sh" checks "$C" issue/1-u 1 2>&1)" "PASS checks"
+(cd "$C" && echo '# x' >> Dockerfile); commit "$C" "ticket edits the server"
+issue '- [x] a'
+has "the build gate holds a ticket to the base" "$(bash "$F/gate.sh" build "$C" issue/1-u 7 2>&1)" "Dockerfile is not the factory's copy"
+staticbrief "Low. easier"; commit "$C" "lower the bar"
+has "and a ticket cannot step out of Static" "$(bash "$F/gate.sh" build "$C" issue/1-u 7 2>&1)" "changes the brief's Rigor from static to low"
+C=$C0; R=$R0
 
 # ---------------------------------------------------------------- the security scan (sast.sh, against tests/fakegh/docker)
 SA="$F/sast.sh"
