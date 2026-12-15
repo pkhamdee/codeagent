@@ -201,7 +201,46 @@ def unquoted(src: str) -> str:
     return "".join(out) + src[i:]
 
 
-SCRIPTS =r"\.claude/skills/(factory|platform)/scripts/(\w+)\.sh"
+# The scripts live in skills/; .claude/skills is a link to it, so either path runs the same file.
+SCRIPTS = r"(?:\.claude/)?skills/(factory|platform)/scripts/(\w+)\.sh"
+WRITES = r"(>>?|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btruncate\b|\bdd\b)"
+FACTORY_FILES = ("skills", "workers", "stages", "factory.yaml")   # at the factory root, beside .claude/
+
+
+def factory_write(cmd: str) -> str:
+    """The first path this command would write inside the factory's own definition, or "".
+    Only what a command writes counts: a redirect's target, the destination of cp or ln, every
+    argument of rm, mv, chmod, truncate, tee and sed -i. Reading a skill or copying a template out
+    is fine. A relative path is read from the last literal `cd` before it, else from the agent's
+    cwd, so a product's own workers/ or skills/ folder is not mistaken for the factory's."""
+    here = Path(call.get("cwd") or os.getcwd())
+    cds = [(m.start(), m.group(1)) for m in re.finditer(r"(?:^|[;&|(]\s*)cd\s+[\"']?([^\s\"';&|)]+)", cmd)]
+    tok = r"[^\s\"';&|()<>]+"
+    for st in re.finditer(r"[^;&|]+", cmd):
+        text, found = st.group(0), []
+        found += [(m.start(1), m.group(1)) for m in re.finditer(rf">>?\s*[\"']?({tok})", text)]
+        found += [(m.start(1), m.group(1)) for m in re.finditer(rf"\bof=[\"']?({tok})", text)] if re.search(r"\bdd\b", text) else []
+        if v := re.search(r"(?:^|[\s(])(rm|mv|chmod|truncate|tee|sed\s+-i\S*|cp|ln)\s", text):
+            args = [(m.start(), m.group(0)) for m in re.finditer(tok, re.sub(r">>?\s*\S+", lambda x: " " * len(x.group(0)), text))
+                    if m.start() >= v.end() and not m.group(0).startswith("-")]
+            found += args[-1:] if v.group(1) in ("cp", "ln") else args
+        for at, raw in found:
+            if not re.search(r"(?:^|/)(?:skills|workers|stages)(?:/|$)|(?:^|/)factory\.yaml$", raw):
+                continue
+            base = here
+            for pos, d in cds:
+                if pos < st.start() + at:
+                    d = None if "$" in d or "`" in d else Path(os.path.expanduser(d))
+                    base = d if d is None or d.is_absolute() else (base / d if base else None)
+            target = Path(os.path.expanduser(raw))
+            if "$" in raw or "`" in raw or (not target.is_absolute() and base is None):
+                continue
+            target = Path(os.path.normpath(str(target if target.is_absolute() else base / target)))
+            for cand in (target, target.resolve()):
+                if any(inside(cand, ROOT / f) for f in FACTORY_FILES):
+                    return raw
+    return ""
+
 # Running a script: at the start of a command, or after bash/sh/exec. Reading or grepping one is fine.
 RUNS = r"(?:^|[;&|(]\s*|\b(?:bash|sh|zsh|exec|source|\.)\s+)\S*" + SCRIPTS
 
@@ -233,12 +272,15 @@ if confined:
     # Paths are read from the full text (a quoted path is real); command words from the text without quoted prose.
     paths = [
         (r"bot-token|\.config/gh\b", "handling GitHub tokens or credentials"),
-        (r"(>>?|\btee\b|\bsed\s+-i|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\bln\b|\btruncate\b|\bdd\b)[^;&|]*(\.claude/|factory\.toml|\.factory/ledger|\.factory/lock)",
+        (WRITES + r"[^;&|]*(\.claude/|factory\.toml|\.factory/ledger|\.factory/lock)",
          "writing the factory's own files (skills, hooks, settings, ledger)"),
     ]
     for pat, what in paths:
         if m := re.search(pat, cmd, re.I):
             deny(f"{what} is not a factory agent's job. Commit on your branch and hand back to the conductor.", m.group(0))
+    if hit := factory_write(cmd):
+        deny("writing the factory's own files (skills, workers, stages, factory.yaml) is not a factory agent's job. "
+             "Skill changes go to learnings/ as proposals for the human.", hit)
     rules = [
         (GITPUSH, "git push"),
         (r"\bgh\s+pr\s+(comment|review)\b", "commenting on or reviewing a pull request (that is how the human answers a checkpoint)"),

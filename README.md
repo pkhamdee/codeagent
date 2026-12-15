@@ -120,7 +120,7 @@ The tag-based workflow of eshop-infra: one `release/<major>.x` branch per major 
 - **Who approves.** Only an approver's merges and slash comments count at a checkpoint (`approvers` in `factory.toml`, default you). Give the factory its own GitHub account ([docs/BOT-SETUP.md](docs/BOT-SETUP.md)) and approval becomes something GitHub enforces: the brief, the spec, the security review, and prod pins cannot merge without your review. Until then the factory acts as you, and `bot.sh status` says so.
 - **What the factory writes is marked.** Every pull request description, issue, and comment it posts starts with `🤖 codeagent`, so you can tell its words from yours even while it uses your account. The guard refuses an agent's issue or comment without the marker.
 - **The guard hook** (`.claude/hooks/guard.py`) knows a factory agent by the `agent_type` Claude Code gives subagents. Factory agents write only in their product clone, `learnings/`, and temp dirs. They cannot push, open, comment on, review, or merge pull requests, tag, release, change repo settings, touch the cluster, read credentials, skip git hooks, mount the whole machine in a container, reach a repository that is not a factory product, write the factory's own files, or start any agent but the review seats. In your own session, a merge goes through `land.sh`, which never merges a checkpoint.
-- **The factory runs only reviewed instructions.** It refuses to start a run while `.claude/` or `CLAUDE.md` differs from what is merged on `origin/main`, or while an extra skill, agent, or hook sits there. To try a skill before merging it, start Claude Code with `FACTORY_UNREVIEWED=1 claude`. This does not cover your personal skills and plugins, or `.claude/settings.local.json`.
+- **The factory runs only reviewed instructions.** It refuses to start a run while `factory.yaml`, `skills/`, `workers/`, `stages/`, `.claude/` or `CLAUDE.md` differs from what is merged on `origin/main`, or while an extra skill, agent, or hook sits there. To try a skill before merging it, start Claude Code with `FACTORY_UNREVIEWED=1 claude`. This does not cover your personal skills and plugins, or `.claude/settings.local.json`.
 - **Agent-written scripts run without your credentials.** A product's `check.sh` and smoke test run with an empty home and environment (no `gh` login, no git credentials, no kubeconfig) and a deadline.
 - **A check is never weakened to pass it.** The gate refuses a branch that changes an existing check, CI or lint settings, or deletes or skips a test, unless a separate commit says what was wrong with the check. `check.sh` itself is reviewed like product code.
 - **Brakes are code**: attempts per stage, an early stop when a stage fails the same way twice, a run budget per product, a stage timeout, one conductor per product (`attempt.sh`, `timer.sh`, `lock.sh`; limits in `factory.toml`).
@@ -138,11 +138,11 @@ python3 tests/guard_test.py  # the guard's allow and deny cases
 CI runs both on every pull request, on macOS and on Linux (`.github/workflows/ci.yml`).
 
 ```bash
-python3 tests/eval/run.py 3                 # a real stage-runner builds each case's ticket, three times
-python3 tests/eval/run.py 3 --case envlist  # one case
+python3 benchmarks/run.py 3                 # a real stage-runner builds each task's ticket, three times
+python3 benchmarks/run.py 3 --task envlist  # one task
 ```
 
-The eval answers what those tests cannot: does a changed skill, seat, or model still build well? Each case in `tests/eval/cases/` is a small ticket on a throwaway product. A case is added when a retro finds a mistake class a build should have caught: `envlist` comes from the system-variables run. The eval runs against a fake GitHub, grades with the build gate and with tests the agent never sees, and adds each case's pass rate, time, and cost to `tests/eval/results.tsv`. It starts Claude, so it costs money and CI does not run it.
+The benchmark answers what those tests cannot: does a changed skill, worker, or model still build well? Each task in `benchmarks/build-ticket/tasks/` is a small ticket on a throwaway product (its seed is in `seeds/`). A task is added when a retro finds a mistake class a build should have caught: `envlist` comes from the system-variables run. The eval runs against a fake GitHub, grades with the build gate and with tests the agent never sees, and adds each case's pass rate, time, and cost to `benchmarks/build-ticket/results.tsv`. It starts Claude, so it costs money and CI does not run it.
 
 ## Adding and changing skills
 
@@ -151,20 +151,26 @@ Open Claude Code here and ask, for example: "Adopt pstack's blast-radius skill a
 ## Layout
 
 ```
-factory.toml               shared settings: limits, GitHub owner, approvers, fleet repo
+factory.yaml               the factory, declared: stages, who runs each, where work goes next, the four checkpoints
+stages/<stage>.md          each stage's prompt: the skill to invoke, and its gate
+workers/<name>/worker.md   each agent: foreman (the conductor), stage-runner, reviewer, cold-reader,
+                           adversary, security-architect, scorer
+skills/                    stage skills and discipline skills
+skills/factory/            the conductor's procedure and its scripts: provision, branch, worktree, gate,
+                           land, checkpoint, release, forward-port, attempt, lock, timer
+skills/platform/           production: bootstrap, onboard, promote, watch, where, bot (Flux, k3s or Rancher Desktop)
+scorers/<slug>/scorer.md   rubrics a finished run is graded by (advisory)
+benchmarks/<suite>/        paid evals: a real stage-runner builds a fixed ticket (benchmarks/run.py)
+factory.toml               machine settings and brakes: limits, GitHub owner, approvers, fleet repo
 factory.local.toml.example this machine's settings (cluster, Docker, domain); copy to factory.local.toml
 CLAUDE.md                  rules every run follows
-.claude/skills/factory/    the conductor and its scripts: provision, branch, gate, land, checkpoint,
-                           release, forward-port, attempt, lock, timer
-.claude/skills/platform/   production: bootstrap, onboard, promote, watch, where, bot (Flux, k3s or Rancher Desktop)
-.claude/skills/            stage skills and discipline skills
-.claude/agents/            stage-runner, reviewer, cold-reader, adversary, security-architect
-.claude/hooks/guard.py     the brake
-tests/                     the factory's own tests (fake gh, bare remotes); eval/ measures real builds
+.claude/                   what Claude Code loads: skills (a link to skills/), agents/ (written from
+                           workers/ by bin/sync-agents), hooks/guard.py (the brake)
+tests/                     the factory's own tests (fake gh, bare remotes)
 docs/BOT-SETUP.md          give the factory its own GitHub identity
 ideas/                     TEMPLATE.md; inbox/ for idea files
 learnings/                 what each product taught the factory
-vendor/                    upstream skills, unmodified, with their licenses
+vendor/                    upstream skills and the Open Factory Spec, unmodified, with their licenses
 docs/SKILL-MAP.md          what was picked, bent, and left out
 <work_dir>/                one clone per product, plus _fleet (the fleet repo)
 ```
