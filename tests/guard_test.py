@@ -40,6 +40,12 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", 'gh issue create -R o/x --title t --body "$(cat rel-unmarked.md)"', 2),
     ("stage-runner", "Bash", f"cd {W}/x && gh issue edit 3 -R o/x --body-file out/body.md", 0),   # relative to the cd, not the cwd
     ("stage-runner", "Bash", f"cd {W}/x && gh issue edit 3 -R o/x --body-file out/none.md", 2),
+    ("stage-runner", "Bash", "git tag --sort=-v:refname -l 'v*' | head -1", 0),   # listing, wherever the flag sits
+    ("stage-runner", "Bash", "git tag", 0),
+    ("stage-runner", "Bash", "git tag -l 'v*'", 0),
+    ("stage-runner", "Bash", "git tag v1.0.0", 2),
+    ("stage-runner", "Bash", "git tag -l -d v1.0.0", 2),
+    ("stage-runner", "Bash", "git tag -f v1.0.0 HEAD", 2),
     ("stage-runner", "Bash", "gh pr create -R o/x", 2),
     ("stage-runner", "Bash", f"bash skills/factory/scripts/gate.sh build {W}/x b 3", 0),
     ("stage-runner", "Bash", f"bash skills/factory/scripts/sast.sh {W}/x diff", 0),   # reads only
