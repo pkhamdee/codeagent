@@ -71,7 +71,7 @@ try:
     elif a[:2] == ["label", "create"]:
         pass
     elif a[:2] == ["pr", "list"]:
-        out([{"number": p["number"]} for p in db["prs"] if p["repo"] == repo and p["head"] == opt("--head") and p["state"] == "OPEN"])
+        out([{"number": p["number"]} for p in db["prs"] if p["repo"] == repo and p["head"] == opt("--head") and p["state"] == (opt("--state") or "open").upper()])
     elif a[:2] == ["pr", "create"] and os.environ.get("FAKE_502") and Path(os.environ["FAKE_502"]).exists():
         Path(os.environ["FAKE_502"]).unlink()   # GitHub fails once, then works
         print("pull request create failed: HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)", file=sys.stderr); sys.exit(1)
