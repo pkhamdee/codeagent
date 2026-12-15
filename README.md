@@ -53,7 +53,7 @@ The `factory` skill is the conductor. It runs in your Claude Code session and do
 
 ## Your four checkpoints are pull requests
 
-Modeled on software-factory-agent's checkpoints, but you answer on GitHub, from anywhere, and the answer stays on the record. At each checkpoint the conductor opens a pull request labelled `factory:checkpoint`, links it, and waits. It never merges one itself.
+Modeled on software-factory-agent's checkpoints, but you answer on GitHub, from anywhere, and the answer stays on the record. At each checkpoint the conductor opens a pull request labelled `factory:checkpoint`, links it, and waits. It never merges one itself, unless you delegated that product's approval on this machine (`delegate_checkpoints` in `factory.local.toml`, for an unattended test run of the factory; `approve.sh` then merges, and says so on the pull request).
 
 | # | The pull request | It shows you |
 | --- | --- | --- |

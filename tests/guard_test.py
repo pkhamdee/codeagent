@@ -208,7 +208,15 @@ CASES = [  # (agent_type or "", tool, command-or-path, expected exit)
     ("stage-runner", "Bash", f"rm {W}/x/workers/queue.js {W}/x/stages/a.md", 0),
     ("stage-runner", "Bash", f"(cd {W}/x && cp a.yaml factory.yaml)", 0),
     ("stage-runner", "Bash", f"cd {W}/x && sed -i 's/a/b/' src/skills/list.ts", 0),
-    ("", "Bash", "echo x >> skills/build-ticket/SKILL.md", 0),   # the main session is the human's
+    ("", "Bash", "echo x >> skills/build-ticket/SKILL.md", 0),
+    # Delegating checkpoint approval is the human's own edit; no session grants it to itself.
+    ("", "Bash", "echo 'delegate_checkpoints = \"x\"' >> factory.local.toml", 2),
+    ("", "Bash", "sed -i 's/^delegate_checkpoints.*/delegate_checkpoints = \"x\"/' factory.local.toml", 2),
+    ("", "Bash", "grep delegate_checkpoints factory.local.toml", 0),
+    ("", "Bash", f"FACTORY_LOCAL_TOML=/tmp/mine.toml bash skills/factory/scripts/approve.sh {W}/x o/x 3", 2),
+    ("", "Bash", f"bash skills/factory/scripts/approve.sh {W}/x o/x 3", 0),
+    ("stage-runner", "Bash", f"bash skills/factory/scripts/approve.sh {W}/x o/x 3", 2),
+    ("", "Bash", "gh pr merge 3 -R o/x --squash", 2),   # the main session is the human's
 ]
 bad = 0
 for agent, tool, arg, want in CASES:

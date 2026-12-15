@@ -83,9 +83,11 @@ try:
             p["labels"].append(opt("--add-label"))
     elif a[:2] == ["pr", "view"]:
         p = pr(a[2])
-        out({"state": p["state"], "labels": [{"name": l} for l in p["labels"]],
+        out({"state": p["state"], "headRefName": p["head"], "labels": [{"name": l} for l in p["labels"]],
              "mergedBy": {"login": p["mergedBy"]} if p["mergedBy"] else None,
              "statusCheckRollup": json.loads(os.environ.get("FAKE_CHECKS", "[]"))})
+    elif a[:2] == ["pr", "comment"]:
+        db["comments"].append({"repo": repo, "pr": int(a[2]), "id": nextnum(), "user": {"login": ME}, "body": opt("--body")})
     elif a[:2] == ["pr", "merge"]:
         p = pr(a[2])
         with tempfile.TemporaryDirectory() as t:
