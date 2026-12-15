@@ -304,7 +304,9 @@ if confined:
         (r"\bgh\s+pr\s+(comment|review)\b", "commenting on or reviewing a pull request (that is how the human answers a checkpoint)"),
         (r"\b(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)\b|\bgh\s+auth\b|\bsecurity\s+find-|\bgit\s+credential\b",
          "handling GitHub tokens or credentials"),
-        (r"\bgit\s+tag\b(?!\s+(-l|--list|--points-at|--contains)\b)", "creating or moving a tag"),
+        # Listing is fine wherever the flag sits (`git tag --sort=-v:refname -l 'v*'`, or a bare `git tag`):
+        # ship-release picks the next version from it, and hello-word's ship run was refused for it.
+        (r"\bgit\s+tag\b(?!\s*($|[;&|)]))(?![^;&|]*\s(-l|--list|--points-at|--contains|--merged|--no-merged)\b(?![^;&|]*\s(-d|--delete|-f|--force|-a|-s|-m)\b))", "creating or moving a tag"),
         (r"\bgit\s+remote\s+(add|remove|rm|set-url|rename)\b", "changing remotes"),
         (r"\bgh\s+pr\s+(create|merge|close|reopen|ready|edit|review)\b", "opening, editing, or merging a pull request"),
         (r"\bgh\s+(release|repo|ruleset|secret|variable|workflow|label)\s+(?!view\b|list\b|clone\b)\w", "releases, repo settings, secrets, labels, or workflows"),

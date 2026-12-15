@@ -1,2 +1,3 @@
 date	product	factory	runs	passed	failed	timed_out	unrecorded	tokens	run_hours	lead_hours	verify_cycles
 2026-12-14	bangkok-weather	af17522	19	17	2	0	0	2190806	6.4	17.5	2
+2026-12-15	hello-word	b206a95	13	13	0	0	0	1354539	1.8	3.1	2
