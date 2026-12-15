@@ -71,10 +71,10 @@ checks_intact() {
   while IFS= read -r p; do
     for c in $(git -C "$clone" log --no-merges --format=%H "$from..HEAD" -- "$p"); do
       other=$(git -C "$clone" -c core.quotepath=off diff-tree --root --no-commit-id --name-only -r "$c" \
-        | grep -vE "$CHECKS|$TESTS|^\.factory/(reviews/|evidence/|decisions\.tsv$)" | head -1)
+        | grep -vE "$CHECKS|$TESTS|^\.factory/(reviews/|evidence/|verify/|VERIFY\.md$|decisions\.tsv$)" | head -1)
       if [ -n "$other" ] || ! git -C "$clone" log -1 --format=%B "$c" | grep -qE '^Check-change: .{15,}'; then
         rm -f "$fd/out/checks.$$"
-        fail "$p: commit ${c:0:7} changes, deletes or skips this, which weakens a check unless the check was wrong. Undo it and fix the product. If the check really is wrong, change it in a commit that touches only checks and tests, with a line 'Check-change: <what was wrong with it>' in the message. Every commit on the branch that touches it must be such a commit: rewrite the branch so the mixed commit no longer touches it."
+        fail "$p: commit ${c:0:7} changes, deletes or skips this, which weakens a check unless the check was wrong. Undo it and fix the product. If the check really is wrong, change it in a commit that touches only checks, tests and the verify harness (.factory/verify/), with a line 'Check-change: <what was wrong with it>' in the message. Every commit on the branch that touches it must be such a commit: rewrite the branch so the mixed commit no longer touches it."
       fi
     done
   done < "$fd/out/checks.$$"
@@ -116,6 +116,10 @@ record() {
     for k in $(echo "$ruled" | sed -nE 's/.*-> *(carry\.[A-Za-z0-9_.-]+)[[:space:]]*$/\1/p'); do
       [ -n "$(ledger "$clone" get "$k" 2>/dev/null)" ] || fail "$name cites $k, which the ledger does not hold. Hand the fact back under Carry; the conductor records it"
     done
+    # ... and on a run: the reviewer's case, reproduced, with its output kept (review-rigor failed on two
+    # products for findings deferred on the reviewer's word).
+    k=""; for t in $(grep -oE '\.factory/evidence/[^[:space:]`"'"'"')>,;]+' "$rv" | sed 's/[.:]*$//' | sort -u); do [ -e "$clone/$t" ] && k=1; done
+    [ -n "$k" ] || fail "$name is RULED but cites no file under .factory/evidence/ that exists. Run each open finding's case, save the command and its output there, and cite the path; a finding you could not reproduce is logged as 'could not reproduce' with the command you tried"
   fi
   t=$(tmp_cites "$rv"); [ -z "$t" ] || fail "$name cites temp files, which nobody can replay: $t. Copy each proof under .factory/evidence/ and cite that path"
   rsha=$(sed -nE 's/^Reviewed:[[:space:]]*([0-9a-f]{7,40})[[:space:]]*$/\1/p' "$rv" | head -1)
@@ -168,6 +172,10 @@ tickets_json() {
 open_spec() {
   gh issue list -R "$repo" --label factory:spec --state open --json number --jq 'map(.number) | max // empty'
 }
+
+# checks: only the rule above, for a runner to run before its review, so the sha the reviewer sees is
+# the sha that lands. Read-only: it records no pass.
+if [ "$stage" = checks ]; then mkdir -p "$fd/out"; checks_intact; rm -f "$failed"; echo "PASS checks"; exit 0; fi
 
 case "$stage" in
 frame)
@@ -327,6 +335,9 @@ verify)
   fi
   echo "VERDICT $verdict" ;;
 deploy)
+  # What this stage writes (the server, the image, the manifests, the smoke test) used to land with no
+  # reviewer; both of hello-word's verify failures were in it.
+  record "$fd/reviews/deploy.md" "the deploy review record" "have a fresh reviewer read this stage's diff against the spec and the security review, and save the report there"
   for p in Dockerfile deploy/base/kustomization.yaml deploy/overlays/dev/kustomization.yaml \
            deploy/overlays/qa/kustomization.yaml deploy/overlays/prod/kustomization.yaml deploy/smoke.sh docs/deployment.md; do
     [ -f "$clone/$p" ] || fail "$p does not exist"

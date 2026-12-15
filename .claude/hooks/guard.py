@@ -153,7 +153,9 @@ always = [
     (r"\bFACTORY_UNREVIEWED=", "skipping the factory's own review check (the human sets it when starting Claude Code)"),
     (r"\b(npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b", "package publish"),
 ]
-if "delegate_checkpoints" in cmd and re.search(r"factory\.local\.toml", cmd) and re.search(r">|\b(tee|sed|rm|mv|cp|ln|dd|truncate|python3?|perl|awk|ed)\b", cmd):
+# Only a write to that file counts: a commit message, a grep, or a note that names both is not one.
+if "delegate_checkpoints" in cmd and re.search(
+        r">>?\s*[\"']?\S*factory\.local\.toml|\b(tee|sed\s+-i\S*|cp|mv|ln|dd|truncate|python3?|perl|awk|ed)\b[^;&|]*factory\.local\.toml", cmd):
     deny("delegate_checkpoints in factory.local.toml is set by the human, in their own editor: it lets the factory merge a product's checkpoints.")
 for pat, what in always:
     if m := re.search(pat, cmd, re.I):

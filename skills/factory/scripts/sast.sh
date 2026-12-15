@@ -37,11 +37,14 @@ fi
 # verify harness): those are scanned. Only the records and outputs are left out.
 for x in .factory/evidence .factory/reviews .factory/out tests test __tests__ spec specs e2e '*.test.*' '*.spec.*' 'test_*' '*_test.*'; do args+=(--exclude "$x"); done
 
+rules=(); for r in $(cfg sast_rules "p/default p/secrets"); do rules+=(--config "$r"); done
+# The factory's own token shapes ride along (secrets.yml beside this script), whatever the rule sets are.
+cp "$(dirname "$0")/secrets.yml" "$tmp/out/factory-secrets.yml" && rules+=(--config /out/factory-secrets.yml)
 mins=$(cfg sast_timeout_min 10)
 out=$(DOCKER_HOST=$(docker_host) perl -e 'alarm shift; exec @ARGV' "$((mins * 60))" \
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e SEMGREP_SEND_METRICS=off \
     -v "$tmp/src:/src" -v "$tmp/out:/out" -w /src "$(cfg sast_image semgrep/semgrep)" \
-    semgrep scan --config "$(cfg sast_rules p/default)" --metrics=off --disable-nosem \
+    semgrep scan "${rules[@]}" --metrics=off --disable-nosem \
       --severity ERROR --severity WARNING "${args[@]}" --json --quiet -o /out/sast.json 2>&1)
 rc=$?
 [ $rc -eq 142 ] && cant "the scan did not finish in $mins minutes (factory.toml sast_timeout_min)"

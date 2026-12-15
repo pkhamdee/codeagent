@@ -52,11 +52,12 @@ low_rigor_max_attempts = 2
 # A ticket that changes more lines than this outside tests and records is graded at least
 # medium risk by risk.sh, so a second fresh reviewer looks at it before it merges.
 risk_large_diff = 400
-# The static security scan (sast.sh): Semgrep CE's image, pinned by digest, and its rule set. The
+# The static security scan (sast.sh): Semgrep CE's image, pinned by digest, and its rule sets, separated
+# by spaces. p/secrets is why no product builds a secret scan of its own. The
 # build gate fails on a finding a branch adds; the ship gate wants every finding in the whole repo
 # named in the release note's Attention section.
 sast_image = "semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8"
-sast_rules = "p/default"
+sast_rules = "p/default p/secrets"
 sast_timeout_min = 10
 # Total stage runs one product may use before the line stops and waits for you.
 max_runs = 60
