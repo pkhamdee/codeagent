@@ -288,6 +288,9 @@ has "a large change is medium" "$(grade 'seq 1 500 > src/big.py')" "medium: 500 
 hasnt "a large record is not" "$(grade 'mkdir -p .factory/evidence && seq 1 500 > .factory/evidence/log.txt')" "medium"
 issue '- [x] passwords are hashed (security)'
 out=$(grade 'echo b >> src/app.py'); has "a security criterion is medium" "$out" "medium: ticket #7 has a security criterion: passwords are hashed (security)"; has "not high" "$out" "RISK medium"
+issue "- [x] (security) the page has no script: \`grep -ciE ' on[a-z]+='\` prints 0"
+out=$(grade 'echo b >> src/app.py' >/dev/null; reviewed; riskrec medium; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1)
+has "a security criterion's words are not paths the risk record must name" "$out" "PASS build"; hasnt "even one that looks like an option" "$out" "conflicting matchers"
 issue '- [x] a'
 gate7r() { reviewed; bash "$F/gate.sh" build "$C" issue/7-t 7 2>&1; }
 out=$(grade 'echo b >> src/app.py' >/dev/null; gate7r); has "low risk passes on one review" "$out" "PASS build"; has "and says its risk" "$out" "RISK low"

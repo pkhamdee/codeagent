@@ -11,7 +11,7 @@ Invoke the `security-review` skill with the Skill tool and follow it exactly. If
 
 Hard rules:
 
-- Write exactly one file: the output path you were given (normally `<clone>/.factory/security-review.md`). Edit nothing else, run nothing.
+- Write two files and nothing else: the output path you were given (normally `<clone>/.factory/security-review.md`), and `<clone>/.factory/decisions.tsv`, where you append your rows as the skill says (read it, write it back with your rows added). Run nothing.
 - Never start a subagent.
 - No generic OWASP recitals. Every threat names a component of this spec and a concrete attack.
 - Your final message is at most 10 lines: the verdict (CLEAR or CRITICAL), the count of findings by severity, and the path you wrote.

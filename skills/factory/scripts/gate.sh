@@ -269,9 +269,12 @@ $scan_out"
     ok="high"; [ "$level" = medium ] && ok="medium|high"   # a deeper look than needed also counts
     grep -qE "^Risk:[[:space:]]*($ok)[[:space:]]*\$" "$rr" \
       || fail "the change is RISK $level ($why), but .factory/reviews/issue-$ticket-risk.md does not say 'Risk: $level'. Have $seat look at it for that level."
-    # The second look covers what made the change risky: every path risk.sh named.
-    unseen=$(echo "$risk" | sed 1d | grep -E '^(high|medium):' | sed -E 's/^.*: //' | tr ' ' '\n' | grep . \
-      | while IFS= read -r p; do grep -qF "$p" "$rr" || echo "$p"; done | head -8 | tr '\n' ' ')
+    # The second look covers what made the change risky: every path risk.sh named. A security
+    # criterion is a reason, not a list of paths: its words are the ticket's, not files to name
+    # (hello-world #5's criterion quoted `grep -ciE`, and each word was demanded as a path).
+    unseen=$(echo "$risk" | sed 1d | grep -E '^(high|medium):' | grep -vE '^[a-z]+: ticket #[0-9]+ has a security criterion:' \
+      | sed -E 's/^.*: //' | tr ' ' '\n' | grep . \
+      | while IFS= read -r p; do grep -qF -- "$p" "$rr" || echo "$p"; done | head -8 | tr '\n' ' ')
     [ -z "$unseen" ] || fail ".factory/reviews/issue-$ticket-risk.md does not name $unseen: risk.sh graded the change for these paths, so $seat must say what it tried against each"
   fi
   # The security review outranks the spec and the ticket: departing from a required control is the
@@ -347,7 +350,7 @@ ship)
   version=$(head -1 "$fd/RELEASE.md" | sed -nE 's/.*[^0-9A-Za-z]v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
   [ -n "$version" ] || fail ".factory/RELEASE.md's first line must name the version, like '# Title v0.1.0'"
   [ -f "$clone/README.md" ] || fail "README.md does not exist"
-  grep -qF "$version" "$clone/CHANGELOG.md" 2>/dev/null || fail "CHANGELOG.md has no entry for $version"
+  grep -qF -- "$version" "$clone/CHANGELOG.md" 2>/dev/null || fail "CHANGELOG.md has no entry for $version"
   grep -qiE '^## Attention' "$fd/RELEASE.md" || fail "RELEASE.md has no '## Attention' section"
   git -C "$clone" fetch -q --tags origin
   git -C "$clone" rev-parse -q --verify "refs/tags/v$version" >/dev/null && fail "tag v$version already exists. Pick the next version."
@@ -372,12 +375,12 @@ ship)
 $parked"
   # Every required security control the product does not meet, by the human's direction, is named too.
   unnamed=$(awk -F'\t' '$6 == "against-control" {print substr($3, 1, 40)}' "$fd/decisions.tsv" 2>/dev/null \
-    | while IFS= read -r d; do echo "$attention" | grep -qF "$d" || echo "  $d"; done)
+    | while IFS= read -r d; do echo "$attention" | grep -qF -- "$d" || echo "  $d"; done)
   [ -z "$unnamed" ] || fail "RELEASE.md's Attention section does not name the ruling(s) against a required security control (result against-control in decisions.tsv). Quote each decision, with the human's direction:
 $unnamed"
   # Every finding the scanner makes in the whole repo, old code included, is in front of the human.
   if ! scan all; then
-    unnamed=$(echo "$scan_out" | while read -r _ _ _ at _; do at=${at%:}; echo "$attention" | grep -qF "$at" || echo "  $at"; done)
+    unnamed=$(echo "$scan_out" | while read -r _ _ _ at _; do at=${at%:}; echo "$attention" | grep -qF -- "$at" || echo "  $at"; done)
     [ -z "$unnamed" ] || fail "the security scan (sast.sh <clone> all) flags code that RELEASE.md's Attention section does not name. Name each by <path>:<line>, with whether it is real and what was done about it:
 $unnamed
 All findings:
